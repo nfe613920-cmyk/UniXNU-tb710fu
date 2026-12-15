@@ -22,8 +22,8 @@ REQUIRED = [
     'FatPkg/EnhancedFatDxe/Fat.inf',
     'MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf',
     'SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf',
-    'tb710fuPkg/Drivers/Tb710fuKeyInputDxe/Tb710fuKeyInputDxe.inf',
-    'tb710fuPkg/Drivers/Tb710fuRamoopsDxe/Tb710fuRamoopsDxe.inf',
+    'tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Tb520fuKeyInputDxe.inf',
+    'tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Tb520fuRamoopsDxe.inf',
 ]
 
 # Opt-in UFS publication chain (board.toml TB710FU_ENABLE_UFS=1). These are the
@@ -45,7 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['build', 'collect'])
     parser.add_argument('--ufs', action='store_true',
-                        help='build with the opt-in UFS publication chain (TB710FU_ENABLE_UFS=1)')
+                        help='build with the opt-in UFS publication chain (TB520FU_ENABLE_UFS=1)')
     parser.add_argument('--lzma', action='store_true',
                         help='apply the DarwinBoot LZMA kernel patch and build that loader variant')
     args = parser.parse_args()
@@ -64,12 +64,12 @@ def main():
         actual = subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip()
         if actual != expected:
             raise SystemExit('Unexpected source revision: ' + str(path))
-    key_test = ROOT / 'firmware/overlay/Platforms/Lenovo/tb710fuPkg/Drivers/Tb710fuKeyInputDxe/Test/tb710fu_keys_host.c'
-    key_binary = output / 'tb710fu-keys-host'
+    key_test = ROOT / 'firmware/overlay/Platforms/Lenovo/tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Test/tb520fu_keys_host.c'
+    key_binary = output / 'tb520fu-keys-host'
     command(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-fsanitize=address,undefined',
              '-fno-omit-frame-pointer', key_test, '-o', key_binary], ROOT, output / 'input-test-build.log')
     command([key_binary], ROOT, output / 'input-test.log')
-    log_test = ROOT / 'firmware/overlay/Platforms/Lenovo/tb710fuPkg/Drivers/Tb710fuRamoopsDxe/Test/ramoops_host.c'
+    log_test = ROOT / 'firmware/overlay/Platforms/Lenovo/tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Test/ramoops_host.c'
     log_binary = output / 'ramoops-host'
     command(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-fsanitize=address,undefined',
              '-fno-omit-frame-pointer', log_test, '-o', log_binary], ROOT, output / 'ramoops-test-build.log')
@@ -87,7 +87,7 @@ def main():
         name = patch.name
         if 'simplefb' in name:
             simplefb_patches.append(patch)
-        elif 'unixnu-menu-tools' in name:
+        elif 'unixnu-' in name:
             framework_patches.append(patch)
         elif 'darwinboot' in name:
             darwinboot_patches.append(patch)
@@ -104,11 +104,11 @@ def main():
         # Flip the reviewed opt-in gate in the deployed copy only. The repository
         # default stays 0, so the source-only baseline is unchanged. The preflight
         # accepts exactly this one file difference when UNIXNU_ENABLE_UFS=1.
-        dsc = uefi / 'Platforms/Lenovo/tb710fuPkg/tb710fu.dsc'
+        dsc = uefi / 'Platforms/Lenovo/tb520fuPkg/tb520fu.dsc'
         text = dsc.read_text(encoding='utf-8')
-        replaced, count = re.subn(r'^(\s*TB710FU_ENABLE_UFS\s*=\s*)0(\s*)$', r'\g<1>1\2', text, flags=re.M)
+        replaced, count = re.subn(r'^(\s*TB520FU_ENABLE_UFS\s*=\s*)0(\s*)$', r'\g<1>1\2', text, flags=re.M)
         if count != 1:
-            raise SystemExit('Could not enable TB710FU_ENABLE_UFS exactly once in the deployed DSC')
+            raise SystemExit('Could not enable TB520FU_ENABLE_UFS exactly once in the deployed DSC')
         dsc.write_text(replaced, encoding='utf-8')
         os.environ['UNIXNU_ENABLE_UFS'] = '1'
     driver = [sys.executable, str(source / 'unixnu')]
@@ -132,7 +132,7 @@ def main():
         # The LZMA decoder is a NULL library; NULL| paths are only valid in a DSC
         # component override block, not in an INF [LibraryClasses] section. Add the
         # override to the deployed board DSC so DarwinBoot links it.
-        dsc = uefi / 'Platforms/Lenovo/tb710fuPkg/tb710fu.dsc'
+        dsc = uefi / 'Platforms/Lenovo/tb520fuPkg/tb520fu.dsc'
         dtext = dsc.read_text(encoding='utf-8')
         flat = '  DarwinBootPkg/Driver/DarwinBoot.inf\n'
         block = ('  DarwinBootPkg/Driver/DarwinBoot.inf {\n'
@@ -174,7 +174,7 @@ def main():
         if not published.is_dir():
             listing = sorted(p.name for p in binaries.iterdir())
             raise SystemExit('Binaries/giulia missing at ' + pinned + '; found: ' + repr(listing))
-        board_view = binaries / 'tb710fu'
+        board_view = binaries / 'tb520fu'
         if board_view.is_dir():
             shutil.rmtree(board_view)
         shutil.copytree(published, board_view)
@@ -187,10 +187,10 @@ def main():
         # PACKAGES_PATH doesn't exist' for a missing directory, so create an empty
         # one for the non-UFS variants (baseline and --lzma). It contributes no
         # modules because the gate in tb710fu.dsc is off.
-        board_view = uefi / 'Binaries/tb710fu'
+        board_view = uefi / 'Binaries/tb520fu'
         board_view.mkdir(parents=True, exist_ok=True)
     command(driver + ['build', 'firmware', '--uefi', str(uefi), '--target', 'DEBUG', '-j', '3'] + common, source, output / 'build-firmware.log')
-    fd = uefi / 'Build/tb710fuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
+    fd = uefi / 'Build/tb520fuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
     data = fd.read_bytes()
     if len(data) != 0x300000:
         raise SystemExit('FD size does not match the reviewed 3 MiB layout')
@@ -218,13 +218,13 @@ def main():
         # The vendor set lives under the Binaries/tb710fu package root, which is not
         # in the board's [firmware.packages] list; resolve it against the UEFI checkout.
         for name in UFS_REQUIRED:
-            inf = uefi / 'Binaries/tb710fu' / name
+            inf = uefi / 'Binaries/tb520fu' / name
             if not inf.is_file():
                 raise SystemExit('UFS chain INF missing from the pinned UEFI checkout: ' + name)
             match = re.search(r'^\s*FILE_GUID\s*=\s*([0-9A-Fa-f-]{36})', inf.read_text(), re.M)
             if not match or match.group(1).lower() not in parsed['file_guids']:
                 raise SystemExit('UFS chain module not found in actual nested FFS volumes: ' + name)
-            ufs_modules.append({'inf': 'Binaries/tb710fu/' + name, 'file_guid': match.group(1).lower()})
+            ufs_modules.append({'inf': 'Binaries/tb520fu/' + name, 'file_guid': match.group(1).lower()})
         for name in modules:
             if name['inf'].endswith(('DisplayDxe.inf', 'DALSYSDxe.inf', 'VcsDxe.inf')):
                 raise SystemExit('Black-screen vendor module present in the UFS volume: ' + name['inf'])
@@ -256,7 +256,7 @@ def main():
     report['input'] = {'driver': REQUIRED[9], 'host_model_test': 'PASS',
                        'physical_keys_verified': False, 'pmic_configuration_writes': False}
     report['ramoops_viewer'] = {'driver': REQUIRED[10], 'host_decoder_test': 'PASS',
-                               'physical_base': '0xac340000', 'bytes': 0x40000,
+                               'physical_base': '0xa2000000', 'bytes': 0x40000,
                                'ecc_layouts': [0, 16], 'ecc_repair': False,
                                'raw_zone_writes': False, 'hardware_verified': False,
                                'framework_tools_patch': True}
@@ -285,7 +285,7 @@ def main():
     if summary:
         with open(summary, 'a') as stream:
             chain = f'\nUFS chain enabled: {len(ufs_modules)} stock Qualcomm modules verified.' if args.ufs else ''
-            stream.write(f'### TB710FU UEFI\n\nFD SHA-256: `{report["sha256"]}`\n\n{len(REQUIRED)} required modules verified in nested FFS volumes.{chain}\n\nHardware boot is not yet qualified.\n')
+            stream.write(f'### TB520FU UEFI\n\nFD SHA-256: `{report["sha256"]}`\n\n{len(REQUIRED)} required modules verified in nested FFS volumes.{chain}\n\nHardware boot is not yet qualified.\n')
 
 
 if __name__ == '__main__':

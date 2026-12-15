@@ -2,11 +2,11 @@ schema_version = 2
 
 [board]
 name = "tb710fu"
-soc = "SM8650Q-AB"
+soc = "SM8650-AB"
 soc_source = "sm8650"
 os_profile = "macos-27.3-26C5035r"
 kit = "tb710fu"
-description = "Lenovo TB710FU: minimal macOS 27 kernel bring-up, storage and hardware boot unqualified"
+description = "Lenovo TB520FU (lapis, SM8650 8-core): Phase 1 UEFI overlay bring-up (kernel/kit still pending Phase 2)"
 example = false
 
 [components]
@@ -53,14 +53,14 @@ tool = "scripts/prelink-tb710fu-kernel.py"
 "macos-27.3-26C5035r" = "tb710fu_macos_defconfig"
 
 [firmware]
-config = "tb710fu"
-dsc = "Platforms/Lenovo/tb710fuPkg/tb710fu.dsc"
-fd = "Build/tb710fuPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
-preflight = ["scripts/check-tb710fu-firmware.py"]
+config = "tb520fu"
+dsc = "Platforms/Lenovo/tb520fuPkg/tb520fu.dsc"
+fd = "Build/tb520fuPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/check-tb520fu-firmware.py"]
 # Binaries is the Project-Silicium/Device-Binaries tree. Only the opt-in
 # TB710FU_ENABLE_UFS build reads it (Binaries/giulia holds the stock Qualcomm
 # DXE set); tools/ci_firmware.py clones it itself for --ufs and creates an
-# empty Binaries/tb710fu for the other variants, so it is deliberately NOT in
+# empty Binaries/tb520fu for the other variants, so it is deliberately NOT in
 # this submodule list (build firmware would otherwise try to re-init it and
 # collide with the materialised directory).
 submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
@@ -75,9 +75,9 @@ packages = [
   "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Lenovo",
   "{uefi}/Silicium-ACPI/Silicon/Qualcomm",
   # Board-named view of the published Qualcomm module set. tools/ci_firmware.py
-  # --ufs creates Binaries/tb710fu from the tracked Binaries/giulia tree before
+  # --ufs creates Binaries/tb520fu from the tracked Binaries/giulia tree before
   # the build; the default gate never references it.
-  "{uefi}/Binaries/tb710fu",
+  "{uefi}/Binaries/tb520fu",
 ]
 
 [firmware.defines]
@@ -86,16 +86,13 @@ DEVICE_MODEL = "0"
 ENABLE_SECUREBOOT = "0"
 MEMORY_PROTECTION = "TRUE"
 SHIP_MODE = "FALSE"
-BUILDID_STRING = "tb710fu-clean-development"
+BUILDID_STRING = "tb520fu-clean-development"
 
-# [userdata] GPT geometry measured on the device in TWRP (sgdisk --print on
-# /dev/block/sda, 4096-byte logical sectors). userdata is partition 14, the
-# last one; the table has no free sectors. These numbers are the CAPACITY
-# ceiling userdata.build checks, not the size of the produced image.
-#   start 5105064, end 61390842 -> 56285779 sectors * 4096 = 214.71 GiB
+# [userdata] GPT geometry measured on live TB520FU (HA2437CC) via sgdisk --print
+# /dev/block/sda (4096-byte logical sectors). userdata is partition 16 (209.5 GiB).
 [userdata]
-first_lba = 5105064
-last_lba = 61390842
+first_lba = 5972392
+last_lba = 60884986
 lba_bytes = 4096
 
 # The macOS 27 profile already provides [userdata] windows (OS, SystemOS, App)
