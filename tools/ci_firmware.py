@@ -1,13 +1,16 @@
 """Assemble reviewed source inputs, invoke official firmware build, verify the actual FD."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import uuid
 
 from ci_kernel import ROOT, LOCK, PROFILE, command, status_snapshot
 from uefi_fv import inspect
@@ -31,15 +34,141 @@ REQUIRED = [
 # stock Qualcomm prebuilt DXE drivers under Binaries/tb520fu; they are verified in
 # the real nested FFS volumes exactly like the source-only modules above.
 UFS_REQUIRED = [
+    'QcomPkg/Drivers/EnvDxe/EnvDxeEnhanced.inf',
     'QcomPkg/Drivers/SmemDxe/SmemDxe.inf',
+    'QcomPkg/Drivers/DALSYSDxe/DALSYSDxe.inf',
     'QcomPkg/Drivers/HWIODxe/HWIODxe.inf',
+    'QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe.inf',
+    'QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe.inf',
+    'QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf',
+    'QcomPkg/Drivers/ULogDxe/ULogDxe.inf',
     'QcomPkg/Drivers/CmdDbDxe/CmdDbDxe.inf',
     'QcomPkg/Drivers/PwrUtilsDxe/PwrUtilsDxe.inf',
     'QcomPkg/Drivers/NpaDxe/NpaDxe.inf',
     'QcomPkg/Drivers/RpmhDxe/RpmhDxe.inf',
     'QcomPkg/Drivers/ClockDxe/ClockDxe.inf',
+    'QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf',
+    'QcomPkg/Drivers/TzDxe/ScmDxeCompat.inf',
     'QcomPkg/Drivers/UFSDxe/UFSDxe.inf',
 ]
+
+
+def _extract_stock_uefi_modules(stock_img: Path) -> dict[str, dict[str, bytes]]:
+    """Extract PE32 and DXE_DEPEX payloads keyed by lowercase FFS FILE_GUID from a stock Qualcomm ELF uefi.img."""
+    raw = stock_img.read_bytes()
+    if raw[:4] != b'\x7fELF':
+        raise SystemExit('Stock UEFI image is not an ELF container: ' + str(stock_img))
+    e_phoff = struct.unpack_from('<Q', raw, 32)[0]
+    e_phentsize, e_phnum = struct.unpack_from('<HH', raw, 54)
+    fd = None
+    for i in range(e_phnum):
+        _, _, p_offset, _, _, p_filesz, _, _ = struct.unpack_from('<IIQQQQQQ', raw, e_phoff + i * e_phentsize)
+        seg = raw[p_offset:p_offset + p_filesz]
+        if b'_FVH' in seg[:0x100]:
+            fd = seg
+            break
+    if fd is None:
+        raise SystemExit('Could not locate _FVH segment in stock UEFI image: ' + str(stock_img))
+    found: dict[str, dict[str, bytes]] = {}
+
+    def walk_fv(fv: bytes) -> None:
+        idx = fv.find(b'_FVH')
+        if idx < 0x28:
+            return
+        base = idx - 0x28
+        fv_len = struct.unpack_from('<Q', fv, base + 0x20)[0]
+        hdr_len = struct.unpack_from('<H', fv, base + 0x30)[0]
+        pos = base + hdr_len
+        end = min(len(fv), base + fv_len)
+        while pos + 24 <= end:
+            pos = (pos + 7) & ~7
+            if pos + 24 > end:
+                break
+            gbytes = fv[pos:pos + 16]
+            ftype = fv[pos + 18]
+            fattr = fv[pos + 19]
+            if gbytes == b'\xff' * 16 and ftype == 0xff:
+                break
+            fsz = fv[pos + 20] | (fv[pos + 21] << 8) | (fv[pos + 22] << 16)
+            hsz = 24
+            if (fattr & 0x01) or fsz == 0xffffff:
+                if pos + 32 > end:
+                    break
+                fsz = struct.unpack_from('<Q', fv, pos + 24)[0]
+                hsz = 32
+            if fsz < hsz or pos + fsz > end:
+                break
+            if ftype != 0xf0:
+                guid_str = str(uuid.UUID(bytes_le=gbytes)).lower()
+                body = fv[pos + hsz:pos + fsz]
+                spos = 0
+                entry: dict[str, bytes] = {}
+                while spos + 4 <= len(body):
+                    ssz = body[spos] | (body[spos + 1] << 8) | (body[spos + 2] << 16)
+                    stype = body[spos + 3]
+                    shdr = 4
+                    if ssz == 0xffffff:
+                        ssz = struct.unpack_from('<I', body, spos + 4)[0]
+                        shdr = 8
+                    if ssz < shdr or spos + ssz > len(body):
+                        break
+                    sbody = body[spos + shdr:spos + ssz]
+                    if stype == 0x10:
+                        entry['pe32'] = sbody
+                    elif stype == 0x13:
+                        entry['depex'] = sbody
+                    elif stype == 0x02 and len(sbody) >= 20:
+                        data_off = struct.unpack_from('<H', sbody, 16)[0]
+                        inner = sbody[data_off - shdr:]
+                        if inner[:2] == b'\x1f\x8b':
+                            walk_fv(gzip.decompress(inner))
+                    elif stype == 0x17:
+                        walk_fv(sbody)
+                    spos = (spos + ssz + 3) & ~3
+                if entry:
+                    found[guid_str] = entry
+            pos += fsz
+
+    walk_fv(fd)
+    return found
+
+
+def _overlay_stock_tb520fu_ufs(board_view: Path, stock_img: Path) -> str:
+    """Replace staged giulia UFS-chain PE32/DEPEX files with native TB520FU binaries from stock uefi_b.img."""
+    stock_mods = _extract_stock_uefi_modules(stock_img)
+    # Verified SM8650 patches matching Project-Silicium/Device-Binaries giulia:
+    # - ClockDxe @ 0xa810: skip power-domain teardown (prevents black screen on live display)
+    # - UFSDxe   @ 0xa468: issue START_STOP_UNIT(Active) before WLUN 0xD0 ready check
+    patches = {
+        '4db5dea6-5302-4d1a-8a82-677a683b0d29': (0xa810, bytes.fromhex('96ffff97'), bytes.fromhex('e0031f2a')),
+        '0d35cd8e-97ea-4f9a-96af-0f0d89f76567': (0xa468, bytes.fromhex('4505009480fdff35'), bytes.fromhex('210080528f050094')),
+    }
+    replaced = 0
+    for rel in UFS_REQUIRED:
+        inf = board_view / rel
+        text = inf.read_text(encoding='utf-8')
+        gm = re.search(r'^\s*FILE_GUID\s*=\s*([0-9A-Fa-f-]{36})', text, re.M)
+        if not gm:
+            raise SystemExit('Missing FILE_GUID in ' + str(inf))
+        guid = gm.group(1).lower()
+        mod = stock_mods.get(guid)
+        if not mod or 'pe32' not in mod:
+            raise SystemExit(f'Stock TB520FU image missing module {rel} ({guid})')
+        pe32 = bytearray(mod['pe32'])
+        if guid in patches:
+            off, orig, repl = patches[guid]
+            if bytes(pe32[off:off + len(orig)]) != orig:
+                raise SystemExit(f'Unexpected instruction bytes at 0x{off:x} in stock {rel}')
+            pe32[off:off + len(repl)] = repl
+        pe_m = re.search(r'^\s*PE32\|([^|]+)\|', text, re.M)
+        if not pe_m:
+            raise SystemExit('Missing PE32 entry in ' + str(inf))
+        (inf.parent / pe_m.group(1).strip()).write_bytes(bytes(pe32))
+        dep_m = re.search(r'^\s*DXE_DEPEX\|([^|]+)\|', text, re.M)
+        if dep_m and 'depex' in mod:
+            (inf.parent / dep_m.group(1).strip()).write_bytes(mod['depex'])
+        replaced += 1
+    return f'stock-tb520fu:{stock_img.name} ({replaced} modules)'
 
 
 def main():
@@ -49,6 +178,8 @@ def main():
                         help='build with the opt-in UFS publication chain (TB520FU_ENABLE_UFS=1)')
     parser.add_argument('--lzma', action='store_true',
                         help='apply the DarwinBoot LZMA kernel patch and build that loader variant')
+    parser.add_argument('--stock-uefi', type=Path, default=None,
+                        help='optional local TB520FU stock uefi_a/uefi_b ELF image to source native UFS DXEs from')
     args = parser.parse_args()
     source, uefi = ROOT / '.work/UniXNU', ROOT / '.work/uefi-sheng'
     output = ROOT / '.work/firmware-artifacts'
@@ -184,6 +315,14 @@ def main():
         if board_view.is_dir():
             shutil.rmtree(board_view)
         shutil.copytree(published, board_view)
+        stock_uefi = args.stock_uefi
+        if stock_uefi is None:
+            candidate = ROOT.parent.parent / 'device-dump/boot-chain/uefi_b.img'
+            if candidate.is_file():
+                stock_uefi = candidate
+        ufs_binary_source = 'giulia-fallback'
+        if stock_uefi is not None:
+            ufs_binary_source = _overlay_stock_tb520fu_ufs(board_view, stock_uefi)
         for name in UFS_REQUIRED:
             if not (board_view / name).is_file():
                 raise SystemExit('UFS chain INF missing from the published set: ' + name)
@@ -192,7 +331,7 @@ def main():
         # the --ufs build materialises it. EDK2 errors with 'One Path in
         # PACKAGES_PATH doesn't exist' for a missing directory, so create an empty
         # one for the non-UFS variants (baseline and --lzma). It contributes no
-        # modules because the gate in tb710fu.dsc is off.
+        # modules because the gate in tb520fu.dsc is off.
         board_view = uefi / 'Binaries/tb520fu'
         board_view.mkdir(parents=True, exist_ok=True)
     command(driver + ['build', 'firmware', '--uefi', str(uefi), '--target', 'DEBUG', '-j', '3'] + common, source, output / 'build-firmware.log')
@@ -232,7 +371,7 @@ def main():
                 raise SystemExit('UFS chain module not found in actual nested FFS volumes: ' + name)
             ufs_modules.append({'inf': 'Binaries/tb520fu/' + name, 'file_guid': match.group(1).lower()})
         for name in modules + ufs_modules:
-            if name['inf'].endswith(('DisplayDxe.inf', 'DALSYSDxe.inf', 'VcsDxe.inf')):
+            if name['inf'].endswith(('DisplayDxe.inf', 'VcsDxe.inf')):
                 raise SystemExit('Black-screen vendor module present in the UFS volume: ' + name['inf'])
     overlay = [{'path': str(path.relative_to(ROOT / 'firmware/overlay')), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
                for path in sorted((ROOT / 'firmware/overlay').rglob('*')) if path.is_file() and '__pycache__' not in path.parts]
@@ -257,7 +396,7 @@ def main():
               'required_modules': modules, 'volumes': parsed['volumes'], 'overlay': overlay,
               'vendor_binary_inputs': bool(args.ufs), 'uefi_secure_boot': 'development-disabled',
               'abl_changed': False, 'hardware_boot_verified': False,
-              'ufs_chain': {'enabled': bool(args.ufs), 'modules': ufs_modules},
+              'ufs_chain': {'enabled': bool(args.ufs), 'source': ufs_binary_source if args.ufs else None, 'modules': ufs_modules},
               'lzma_kernel': {'enabled': bool(args.lzma), 'darwinboot_patched': lzma_verified}}
     report['input'] = {'driver': REQUIRED[9], 'host_model_test': 'PASS',
                        'physical_keys_verified': False, 'pmic_configuration_writes': False}

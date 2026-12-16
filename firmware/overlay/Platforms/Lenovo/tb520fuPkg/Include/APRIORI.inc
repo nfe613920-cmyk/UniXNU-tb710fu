@@ -59,17 +59,23 @@ APRIORI DXE {
   INF MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf
 
 !if $(TB520FU_ENABLE_UFS) == 1
-  # UFS publication chain. DEPEX is TRUE everywhere, so this order is the
-  # load order: IO accessors, clock services, then the host controller.
-  # UFSDxe publishes the UFS BlockIo handles that PartitionDxe and FatDxe
-  # above can then bind to when it arrives.
+  # Dependency-complete Qualcomm UFS publication chain (TB520FU native or giulia
+  # fallback). Dispatched after SimpleFbDxe/console so any driver error is visible.
+  INF Binaries/tb520fu/QcomPkg/Drivers/EnvDxe/EnvDxeEnhanced.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/SmemDxe/SmemDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/DALSYSDxe/DALSYSDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/HWIODxe/HWIODxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/ULogDxe/ULogDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/CmdDbDxe/CmdDbDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/PwrUtilsDxe/PwrUtilsDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/NpaDxe/NpaDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/RpmhDxe/RpmhDxe.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/ClockDxe/ClockDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/TzDxe/ScmDxeCompat.inf
   INF Binaries/tb520fu/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
 !endif
 

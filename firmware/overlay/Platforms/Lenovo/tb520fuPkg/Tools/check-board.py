@@ -110,19 +110,27 @@ def main():
     ufs_enabled = re.search(r'^\s*TB520FU_ENABLE_UFS\s*=\s*1\s*$', dsc, re.M) is not None
     if ufs_enabled:
         allowed_vendor = (
+            'Binaries/tb520fu/QcomPkg/Drivers/EnvDxe/EnvDxeEnhanced.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/SmemDxe/SmemDxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/DALSYSDxe/DALSYSDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/HWIODxe/HWIODxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/ULogDxe/ULogDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/CmdDbDxe/CmdDbDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/PwrUtilsDxe/PwrUtilsDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/NpaDxe/NpaDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/RpmhDxe/RpmhDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/ClockDxe/ClockDxe.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf',
+            'Binaries/tb520fu/QcomPkg/Drivers/TzDxe/ScmDxeCompat.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/UFSDxe/UFSDxe.inf',
         )
         for path in allowed_vendor:
             require('INF ' + path in fv, 'UFS chain module missing from DXE/APRIORI: ' + path)
             require(path in dsc, 'UFS chain module not declared in DSC Components: ' + path)
-        still_forbidden = ('DALSYSDxe.inf', 'VcsDxe.inf', 'DisplayDxe.inf',
+        still_forbidden = ('VcsDxe.inf', 'DisplayDxe.inf',
                            'GpiDxe.inf', 'SPIDxe.inf', 'I2CDxe.inf', 'SdccDxe.inf',
                            'RamManagerDxe.inf')
         for token in still_forbidden:
