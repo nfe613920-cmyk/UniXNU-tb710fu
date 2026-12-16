@@ -43,6 +43,7 @@
   # Publish the physical-key console before the boot manager connects ConIn.
   INF tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Tb520fuKeyInputDxe.inf
   INF tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Tb520fuRamoopsDxe.inf
+  INF tb520fuPkg/Drivers/Tb520fuDiagDxe/Tb520fuDiagDxe.inf
   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
 
 

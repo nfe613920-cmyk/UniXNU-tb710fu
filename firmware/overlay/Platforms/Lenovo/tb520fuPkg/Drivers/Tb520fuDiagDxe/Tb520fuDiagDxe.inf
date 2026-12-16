@@ -1,0 +1,52 @@
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = Tb520fuDiagDxe
+  FILE_GUID                      = 5A4C2B10-8E31-4F77-9C22-6D10520F520D
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Tb520fuDiagEntry
+
+[Sources]
+  Tb520fuDiagDxe.c
+  Tb520fuDiagFont.h
+  ../../Include/Tb520fuGpt.h
+  ../Tb520fuRamoopsDxe/Ramoops.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  QcomPkg/QcomPkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DxeServicesTableLib
+  MemoryAllocationLib
+  PcdLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gUniXNUMenuPluginProtocolGuid              ## PRODUCES
+  gUniXNULoaderProtocolGuid                  ## CONSUMES
+  gEfiBlockIoProtocolGuid                    ## CONSUMES
+  gEfiDiskIoProtocolGuid                     ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid           ## CONSUMES
+  gEfiSimpleTextInProtocolGuid               ## CONSUMES
+  gEfiUsb2HcProtocolGuid                     ## CONSUMES
+  gEfiUsbIoProtocolGuid                      ## CONSUMES
+  gEfiUsbfnIoProtocolGuid                    ## CONSUMES
+  gEfiUsbDeviceProtocolGuid                  ## CONSUMES
+  gUsbDeviceProtocolGuid                     ## CONSUMES
+  gAndroidFastbootPlatformProtocolGuid       ## CONSUMES
+  gAndroidFastbootTransportProtocolGuid      ## CONSUMES
+
+[FixedPcd]
+  gUniXNUPkgTokenSpaceGuid.PcdUniXNUDeviceModel
+
+[Depex]
+  TRUE

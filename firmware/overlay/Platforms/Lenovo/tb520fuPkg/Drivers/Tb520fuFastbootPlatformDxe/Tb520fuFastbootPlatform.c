@@ -73,6 +73,10 @@ PlatformInit (
     }
     mLogRingUsed = 0;
     mLogRingHead = 0;
+    {
+      STATIC CONST CHAR8  Banner[] = "tb520fu: fastboot platform initialized\n";
+      LogRingAppend ((CONST UINT8 *)Banner, sizeof (Banner) - 1);
+    }
   }
   return EFI_SUCCESS;
 }
@@ -124,6 +128,11 @@ PlatformGetVar (
     return EFI_INVALID_PARAMETER;
   }
   *Value = '\0';
+
+  if (AsciiStrCmp (Name, "product") == 0) {
+    AsciiStrCpyS (Value, 60, "TB520FU");
+    return EFI_SUCCESS;
+  }
 
   if (AsciiStrCmp (Name, "log-bytes") == 0) {
     // number of bytes currently held in the log ring, as decimal ASCII

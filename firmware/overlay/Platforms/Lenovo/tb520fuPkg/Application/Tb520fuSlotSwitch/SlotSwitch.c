@@ -1,17 +1,13 @@
 /** @file
-  Tb520fuSlotSwitch: switch the Android A/B active slot from UEFI.
+  Tb520fuSlotSwitch: inspect (and prepare to switch) the Android A/B active slot from UEFI.
 
-  Reads every EFI_BLOCK_IO_PROTOCOL, locates GPT disks, and flips the Android
-  A/B "slot active" attribute (GPT partition entry Attributes bit 0) on every
-  A/B partition so the ABL boots the requested slot on the next reset.
+  Reads every EFI_BLOCK_IO_PROTOCOL, locates valid GPT disks via Tb520fuGpt.h,
+  and inspects the Android A/B "slot active" attribute (GPT partition entry
+  Attributes bit 0) across all A/B partition pairs.
 
-  Why this exists: the device's fastboot cannot set the active slot (BL locked,
-  fastboot set_active refused), and the stock UEFI boots from slot B. This app,
-  launched from the UniXNU menu, performs the switch in-firmware so the menu can
-  hand off to Android (slot A) or recovery without a host and without EDL.
-
-  It is also the UFS probe in disguise: a successful switch proves UFSDxe
-  published BlockIo; a "no GPT found" result proves it did not.
+  This doubles as a standalone UFS probe: if UFSDxe has published BlockIo,
+  this app reports every switchable A/B partition and GPT CRC status. Write-back
+  remains read-only until UFS read stability is verified on live TB520FU hardware.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -26,178 +22,119 @@
 #include <Library/UefiLib.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/DiskIo.h>
-#include <Uefi/UefiGpt.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/LoadedImage.h>
+#include "../../Include/Tb520fuGpt.h"
 
-// Android A/B partition attribute: Attributes bit 0 marks the active slot.
-// (Qualcomm/AOSP borrow bit 0 of the GPT partition Attributes field; this is
-// the AB_PARTITION_ATTR_SLOT_ACTIVE convention from AOSP boot_control.)
-#define AB_PARTITION_ATTR_SLOT_ACTIVE  0x1ULL
-
-// A/B partition name prefixes that carry a _a/_b suffix and must be switched
-// together. The boot LUN (xbl) is handled by the ABL via the boot partition
-// attribute, not by this app.
-STATIC CONST CHAR16 *SlotSwitchPrefixes[] = {
-  L"boot",
-  L"init_boot",
-  L"vendor_boot",
-  L"recovery",
-  L"dtbo",
-  L"vbmeta",
-  L"vbmeta_system",
-  L"uefi",
-  NULL,
-};
-
-// Which slot suffix to activate, resolved from LoadOptions.
+// Which slot suffix to target, resolved from LoadOptions ("a" or "b").
 STATIC CHAR16 TargetSuffix[8];   // L"_a" or L"_b"
 
 STATIC
-BOOLEAN
-NameHasSlotSuffix (
-  IN CONST CHAR16 *Name
-  )
-{
-  UINTN Len = StrLen (Name);
-  if (Len < 2) {
-    return FALSE;
-  }
-  CHAR16 Tail = Name[Len - 1];
-  return (Tail == L'a' || Tail == L'b') && Name[Len - 2] == L'_';
-}
-
-STATIC
-BOOLEAN
-IsSwitchablePartition (
-  IN CONST CHAR16 *Name
-  )
-{
-  UINTN Index;
-  if (!NameHasSlotSuffix (Name)) {
-    return FALSE;
-  }
-  for (Index = 0; SlotSwitchPrefixes[Index] != NULL; Index++) {
-    UINTN PrefixLen = StrLen (SlotSwitchPrefixes[Index]);
-    if (StrnCmp (Name, SlotSwitchPrefixes[Index], PrefixLen) == 0) {
-      return TRUE;
-    }
-  }
-  return FALSE;
-}
-
-//
-// Read the GPT header + entries from a BlockIo disk using DiskIo (which works
-// when the disk already has a GPT on it). Returns the entries and count.
-//
-STATIC
 EFI_STATUS
-ReadGptEntries (
+ReadAndValidateGpt (
   IN  EFI_BLOCK_IO_PROTOCOL  *BlockIo,
   IN  EFI_DISK_IO_PROTOCOL   *DiskIo,
-  OUT EFI_PARTITION_ENTRY    **EntriesOut,
-  OUT UINTN                  *CountOut
+  OUT TB_GPT_META            *Meta,
+  OUT UINT8                  **EntriesOut
   )
 {
-  EFI_STATUS                  Status;
-  EFI_PARTITION_TABLE_HEADER  Header;
-  UINTN                       EntriesSize;
-  EFI_PARTITION_ENTRY         *Entries;
-  UINTN                       Index;
+  EFI_STATUS  Status;
+  UINT8       HeaderBuf[TB_GPT_HEADER_MAX_SIZE];
+  UINTN       EntriesSize;
+  UINT8       *Entries;
 
   *EntriesOut = NULL;
-  *CountOut   = 0;
+  ZeroMem (Meta, sizeof (*Meta));
 
-  // Primary GPT header lives at LBA 1.
+  if (BlockIo->Media == NULL || !BlockIo->Media->MediaPresent || BlockIo->Media->BlockSize < 512U) {
+    return EFI_NO_MEDIA;
+  }
+
+  // Primary GPT header starts at LBA 1.
   Status = DiskIo->ReadDisk (DiskIo, BlockIo->Media->MediaId, BlockIo->Media->BlockSize,
-                             (UINT8 *)&Header, sizeof (Header));
+                             sizeof (HeaderBuf), HeaderBuf);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  if (CompareGuid (&Header.Header, &gEfiPartTypeSystemPartGuid) &&
-      Header.Signature != EFI_PTAB_HEADER_ID) {
+  if (!TbGptParseHeader (HeaderBuf, sizeof (HeaderBuf), BlockIo->Media->BlockSize, Meta)) {
     return EFI_NOT_FOUND;
   }
 
-  if (Header.NumberOfPartitionEntries == 0 ||
-      Header.SizeOfPartitionEntry < sizeof (EFI_PARTITION_ENTRY)) {
-    return EFI_NOT_FOUND;
-  }
-
-  EntriesSize = (UINTN)Header.NumberOfPartitionEntries * Header.SizeOfPartitionEntry;
+  EntriesSize = (UINTN)Meta->NumberOfPartitionEntries * (UINTN)Meta->SizeOfPartitionEntry;
   Entries = AllocatePool (EntriesSize);
   if (Entries == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
 
   Status = DiskIo->ReadDisk (DiskIo, BlockIo->Media->MediaId,
-                             MultU64x32 (Header.PartitionEntryLBA, BlockIo->Media->BlockSize),
-                             (UINT8 *)Entries, EntriesSize);
+                             MultU64x32 (Meta->PartitionEntryLba, BlockIo->Media->BlockSize),
+                             EntriesSize, Entries);
   if (EFI_ERROR (Status)) {
     FreePool (Entries);
     return Status;
   }
 
-  // Trim down to valid (non-zero PartitionTypeGUID) entries.
-  UINTN Valid = 0;
-  for (Index = 0; Index < Header.NumberOfPartitionEntries; Index++) {
-    if (!IsZeroGuid (&Entries[Index].PartitionTypeGUID)) {
-      Valid++;
-    }
+  if (!TbGptVerifyEntriesCrc (Entries, Meta)) {
+    FreePool (Entries);
+    return EFI_CRC_ERROR;
   }
 
   *EntriesOut = Entries;
-  *CountOut   = Valid;
   return EFI_SUCCESS;
 }
 
 STATIC
 EFI_STATUS
-SetSlotOnDisk (
+InspectSlotOnDisk (
   IN EFI_BLOCK_IO_PROTOCOL  *BlockIo,
   IN EFI_DISK_IO_PROTOCOL   *DiskIo
   )
 {
-  EFI_STATUS             Status;
-  EFI_PARTITION_ENTRY    *Entries;
-  UINTN                  Count;
-  UINTN                  Index;
-  UINTN                  Switched = 0;
+  EFI_STATUS   Status;
+  TB_GPT_META  Meta;
+  UINT8        *Entries;
+  UINT32       Index;
+  UINTN        Switchable = 0;
+  UINTN        CurrentlyActiveTarget = 0;
 
-  Status = ReadGptEntries (BlockIo, DiskIo, &Entries, &Count);
+  Status = ReadAndValidateGpt (BlockIo, DiskIo, &Meta, &Entries);
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  for (Index = 0; Index < Count; Index++) {
-    if (!IsSwitchablePartition (Entries[Index].PartitionName)) {
+  for (Index = 0; Index < Meta.NumberOfPartitionEntries; Index++) {
+    UINT8     *Entry = Entries + (UINTN)Index * Meta.SizeOfPartitionEntry;
+    uint16_t  Name[37];
+    uint64_t  Attrs;
+    BOOLEAN   IsTarget;
+
+    if (TbGptEntryIsEmpty (Entry)) {
       continue;
     }
 
-    UINTN Len = StrLen (Entries[Index].PartitionName);
-    BOOLEAN IsTarget = StrCmp (&Entries[Index].PartitionName[Len - 2], TargetSuffix) == 0;
-
-    if (IsTarget) {
-      Entries[Index].Attributes |= AB_PARTITION_ATTR_SLOT_ACTIVE;
-    } else {
-      Entries[Index].Attributes &= ~AB_PARTITION_ATTR_SLOT_ACTIVE;
+    TbGptReadEntryName (Entry, Name);
+    if (!TbGptIsSwitchableName (Name)) {
+      continue;
     }
-    Switched++;
+
+    Attrs = TbGptReadLe64 (Entry + 48);
+    IsTarget = (TbGptSlotSuffixChar (Name, 36) == (uint16_t)TargetSuffix[1]);
+    if (IsTarget && ((Attrs & TB_AB_ATTR_SLOT_ACTIVE) != 0ULL)) {
+      CurrentlyActiveTarget++;
+    }
+    Switchable++;
   }
 
-  if (Switched == 0) {
-    FreePool (Entries);
+  FreePool (Entries);
+
+  if (Switchable == 0) {
     return EFI_NOT_FOUND;
   }
 
-  // Write back is deliberately NOT implemented here on first pass: the primary
-  // and backup GPT headers + entry CRCs must be recomputed and written through
-  // DiskIo->WriteDisk. That is the write path this probe intentionally leaves
-  // out until UFS read is proven on hardware.
-  Print (L"SlotSwitch: read %u switchable entries on this disk, target %s (write not yet issued)\n",
-         Switched, TargetSuffix);
-
-  FreePool (Entries);
+  // Write-back stays read-only until UFS BlockIo is verified on hardware.
+  Print (L"SlotSwitch: verified GPT (%u entries), %u switchable A/B entries (%u active on %s)\n",
+         Meta.NumberOfPartitionEntries, (UINT32)Switchable,
+         (UINT32)CurrentlyActiveTarget, TargetSuffix);
   return EFI_SUCCESS;
 }
 
@@ -208,17 +145,20 @@ SlotSwitchEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_STATUS            Status;
-  EFI_HANDLE            *Handles;
-  UINTN                 HandleCount;
-  UINTN                 Index;
-  EFI_LOADED_IMAGE_PROTOCOL *Loaded;
-  CHAR16                *LoadOptions;
+  EFI_STATUS                 Status;
+  EFI_HANDLE                 *Handles;
+  UINTN                      HandleCount;
+  UINTN                      Index;
+  EFI_LOADED_IMAGE_PROTOCOL  *Loaded;
+  CHAR16                     *LoadOptions;
+  UINTN                      DisksFound = 0;
+
+  (VOID)SystemTable;
 
   // Resolve target slot from LoadOptions ("a" or "b").
   StrCpyS (TargetSuffix, sizeof (TargetSuffix) / sizeof (CHAR16), L"_b");
   Status = gBS->HandleProtocol (ImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded);
-  if (!EFI_ERROR (Status) && Loaded->LoadOptions != NULL) {
+  if (!EFI_ERROR (Status) && Loaded->LoadOptions != NULL && Loaded->LoadOptionsSize >= sizeof (CHAR16)) {
     LoadOptions = (CHAR16 *)Loaded->LoadOptions;
     if (LoadOptions[0] == L'a' || LoadOptions[0] == L'b') {
       TargetSuffix[1] = LoadOptions[0];
@@ -226,23 +166,20 @@ SlotSwitchEntry (
   }
   Print (L"SlotSwitch: target slot %s\n", TargetSuffix);
 
-  // Enumerate all BlockIo handles.
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &HandleCount, &Handles);
   if (EFI_ERROR (Status)) {
     Print (L"SlotSwitch: no BlockIo handles (%r) -> UFS NOT published\n", Status);
     return Status;
   }
 
-  UINTN DisksFound = 0;
   for (Index = 0; Index < HandleCount; Index++) {
-    EFI_BLOCK_IO_PROTOCOL *BlockIo;
-    EFI_DISK_IO_PROTOCOL  *DiskIo;
+    EFI_BLOCK_IO_PROTOCOL  *BlockIo;
+    EFI_DISK_IO_PROTOCOL   *DiskIo;
 
     Status = gBS->HandleProtocol (Handles[Index], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo);
     if (EFI_ERROR (Status)) {
       continue;
     }
-    // Skip partition child handles: only whole-disk BlockIo carries a GPT.
     if (BlockIo->Media == NULL || BlockIo->Media->LogicalPartition) {
       continue;
     }
@@ -252,24 +189,19 @@ SlotSwitchEntry (
       continue;
     }
 
-    EFI_PARTITION_ENTRY *Entries;
-    UINTN               Count;
-    Status = ReadGptEntries (BlockIo, DiskIo, &Entries, &Count);
-    if (EFI_ERROR (Status)) {
-      continue;
+    Status = InspectSlotOnDisk (BlockIo, DiskIo);
+    if (!EFI_ERROR (Status)) {
+      DisksFound++;
     }
-    DisksFound++;
-    SetSlotOnDisk (BlockIo, DiskIo);
-    FreePool (Entries);
   }
 
   FreePool (Handles);
 
   if (DisksFound == 0) {
-    Print (L"SlotSwitch: no GPT disk found -> UFS NOT published\n");
+    Print (L"SlotSwitch: no GPT disk with A/B slots found\n");
     return EFI_NOT_FOUND;
   }
 
-  Print (L"SlotSwitch: inspected %u GPT disks\n", DisksFound);
+  Print (L"SlotSwitch: inspected %u A/B GPT disk(s)\n", (UINT32)DisksFound);
   return EFI_SUCCESS;
 }

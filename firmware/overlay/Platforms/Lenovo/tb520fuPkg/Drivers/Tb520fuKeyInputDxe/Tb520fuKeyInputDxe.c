@@ -2,7 +2,7 @@
   The TB520FU power and volume keys as a SimpleTextIn device.
 
   The boot manager navigates with ordinary console keys. This driver reads the three hardware keys through the SPMI PMIC arbiter
-  (Tb710fuSpmiKeys.h carries the register facts) and presents them as keys: volume up = Up, volume down = Down, power = Enter. It only
+  (Tb520fuSpmiKeys.h carries the register facts) and presents them as keys: volume up = Up, volume down = Down, power = Enter. It only
   reads; polling stops when boot services end, so nothing is left running for the kernel, which uses the same arbiter later.
 
   Derived from pinned uefi-sheng 66421cb7, Platforms/Xiaomi/shengPkg/Drivers/

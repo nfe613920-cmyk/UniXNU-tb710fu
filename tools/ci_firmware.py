@@ -24,10 +24,11 @@ REQUIRED = [
     'SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf',
     'tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Tb520fuKeyInputDxe.inf',
     'tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Tb520fuRamoopsDxe.inf',
+    'tb520fuPkg/Drivers/Tb520fuDiagDxe/Tb520fuDiagDxe.inf',
 ]
 
-# Opt-in UFS publication chain (board.toml TB710FU_ENABLE_UFS=1). These are the
-# stock Qualcomm prebuilt DXE drivers under Binaries/tb710fu; they are verified in
+# Opt-in UFS publication chain (TB520FU_ENABLE_UFS=1). These are the
+# stock Qualcomm prebuilt DXE drivers under Binaries/tb520fu; they are verified in
 # the real nested FFS volumes exactly like the source-only modules above.
 UFS_REQUIRED = [
     'QcomPkg/Drivers/SmemDxe/SmemDxe.inf',
@@ -74,6 +75,11 @@ def main():
     command(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-fsanitize=address,undefined',
              '-fno-omit-frame-pointer', log_test, '-o', log_binary], ROOT, output / 'ramoops-test-build.log')
     command([log_binary], ROOT, output / 'ramoops-test.log')
+    gpt_test = ROOT / 'firmware/overlay/Platforms/Lenovo/tb520fuPkg/Drivers/Tb520fuDiagDxe/Test/gpt_diag_host.c'
+    gpt_binary = output / 'tb520fu-gpt-host'
+    command(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-fsanitize=address,undefined',
+             '-fno-omit-frame-pointer', gpt_test, '-o', gpt_binary], ROOT, output / 'gpt-test-build.log')
+    command([gpt_binary], ROOT, output / 'gpt-test.log')
     # Patches are routed by target tree and applied in two phases. The 0001
     # SimpleFb patch targets the uefi-sheng checkout and can go on immediately.
     # The 0002 DarwinBoot patch targets UniXNU's drivers/DarwinBoot gitlink, which
@@ -225,7 +231,7 @@ def main():
             if not match or match.group(1).lower() not in parsed['file_guids']:
                 raise SystemExit('UFS chain module not found in actual nested FFS volumes: ' + name)
             ufs_modules.append({'inf': 'Binaries/tb520fu/' + name, 'file_guid': match.group(1).lower()})
-        for name in modules:
+        for name in modules + ufs_modules:
             if name['inf'].endswith(('DisplayDxe.inf', 'DALSYSDxe.inf', 'VcsDxe.inf')):
                 raise SystemExit('Black-screen vendor module present in the UFS volume: ' + name['inf'])
     overlay = [{'path': str(path.relative_to(ROOT / 'firmware/overlay')), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

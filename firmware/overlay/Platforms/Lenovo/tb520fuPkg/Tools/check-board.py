@@ -94,15 +94,18 @@ def main():
         'SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf',
         'tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Tb520fuKeyInputDxe.inf',
         'tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Tb520fuRamoopsDxe.inf',
+        'tb520fuPkg/Drivers/Tb520fuDiagDxe/Tb520fuDiagDxe.inf',
     ]
     for path in required:
         require('INF ' + path in fv, 'Required module missing from FDF: ' + path)
     key_inf = required[9]
     require(key_inf in dsc, 'Board DSC does not compile the physical-key input')
     require(required[10] in dsc, 'Board DSC does not compile the ramoops viewer')
+    require(required[11] in dsc, 'Board DSC does not compile the diagnostics plugin')
     apriori = (board / 'Include/APRIORI.inc').read_text(encoding='utf-8')
     require(apriori.index(key_inf) < apriori.index('MdeModulePkg/Universal/BdsDxe/BdsDxe.inf'), 'Input must dispatch before BDS')
     require(apriori.index(required[10]) < apriori.index('MdeModulePkg/Universal/BdsDxe/BdsDxe.inf'), 'Snapshot must dispatch before BDS')
+    require(apriori.index(required[11]) < apriori.index('MdeModulePkg/Universal/BdsDxe/BdsDxe.inf'), 'Diagnostics plugin must dispatch before BDS')
 
     ufs_enabled = re.search(r'^\s*TB520FU_ENABLE_UFS\s*=\s*1\s*$', dsc, re.M) is not None
     if ufs_enabled:

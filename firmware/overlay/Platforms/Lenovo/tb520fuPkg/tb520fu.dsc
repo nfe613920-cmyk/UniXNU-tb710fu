@@ -85,6 +85,9 @@
   DarwinBootPkg/Driver/DarwinBoot.inf
   tb520fuPkg/Drivers/Tb520fuKeyInputDxe/Tb520fuKeyInputDxe.inf
   tb520fuPkg/Drivers/Tb520fuRamoopsDxe/Tb520fuRamoopsDxe.inf
+  tb520fuPkg/Drivers/Tb520fuDiagDxe/Tb520fuDiagDxe.inf
+  tb520fuPkg/Drivers/Tb520fuFastbootPlatformDxe/Tb520fuFastbootPlatformDxe.inf
+  tb520fuPkg/Application/Tb520fuSlotSwitch/Tb520fuSlotSwitch.inf
 
 !if $(TB520FU_ENABLE_UFS) == 1
   Binaries/tb520fu/QcomPkg/Drivers/SmemDxe/SmemDxe.inf

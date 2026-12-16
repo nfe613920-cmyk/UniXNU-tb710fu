@@ -7,8 +7,8 @@ import sys
 
 device = Path(os.environ['UNIXNU_DEVICE'])
 uefi = Path(os.environ['UNIXNU_UEFI'])
-# The opt-in UFS and LZMA builds each edit the deployed tb710fu.dsc (UFS flips
-# TB710FU_ENABLE_UFS; LZMA adds the DarwinBoot NULL-library override). Either is
+# The opt-in UFS and LZMA builds each edit the deployed tb520fu.dsc (UFS flips
+# TB520FU_ENABLE_UFS; LZMA adds the DarwinBoot NULL-library override). Either is
 # the only permitted difference from the source overlay, and it is reported by
 # the build step that made it; every other file must still match byte for byte.
 ufs_variant = os.environ.get('UNIXNU_ENABLE_UFS') == '1'
