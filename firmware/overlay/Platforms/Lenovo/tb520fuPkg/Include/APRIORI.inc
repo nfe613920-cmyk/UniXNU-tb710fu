@@ -79,4 +79,18 @@ APRIORI DXE {
   INF Binaries/tb520fu/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
 !endif
 
+!if $(TB520FU_ENABLE_USB) == 1
+  # Opt-in USB Host (XHCI) + Hardware RNG peripheral chain.
+  # AcpiTableDxe satisfies UsbConfigDxe's gEfiAcpiSdtProtocolGuid DEPEX.
+  INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/UsbInitDxe/UsbInitDxe.inf
+  INF Binaries/tb520fu/QcomPkg/Drivers/RNGDxe/RngDxe.inf
+!endif
+
 }

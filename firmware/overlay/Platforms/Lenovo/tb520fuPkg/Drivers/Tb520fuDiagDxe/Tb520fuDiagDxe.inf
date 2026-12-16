@@ -39,6 +39,9 @@
   gEfiSimpleTextInProtocolGuid               ## CONSUMES
   gEfiUsb2HcProtocolGuid                     ## CONSUMES
   gEfiUsbIoProtocolGuid                      ## CONSUMES
+  gEfiRngProtocolGuid                        ## CONSUMES
+  gEfiAcpiTableProtocolGuid                  ## CONSUMES
+  gEfiSmbiosProtocolGuid                     ## CONSUMES
   gEfiUsbfnIoProtocolGuid                    ## CONSUMES
   gEfiUsbDeviceProtocolGuid                  ## CONSUMES
   gUsbDeviceProtocolGuid                     ## CONSUMES

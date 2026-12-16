@@ -28,6 +28,8 @@
   TB520FU_VENDOR_HW              = 0
   # Minimal UFS publish path (the stock Qualcomm IO/clock/UFS DXE chain only).
   TB520FU_ENABLE_UFS             = 0
+  # Opt-in USB Host (XHCI) + Hardware RNG peripheral chain (requires TB520FU_ENABLE_UFS=1).
+  TB520FU_ENABLE_USB             = 0
   SOC_TYPE                       = 2
   DEVICE_MODEL                   = 0
   ENABLE_SECUREBOOT              = 0
@@ -112,4 +114,15 @@
   Binaries/tb520fu/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf
   Binaries/tb520fu/QcomPkg/Drivers/TzDxe/ScmDxeCompat.inf
   Binaries/tb520fu/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
+!endif
+
+!if $(TB520FU_ENABLE_USB) == 1
+  Binaries/tb520fu/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/XhciDxe/XhciDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/UsbInitDxe/UsbInitDxe.inf
+  Binaries/tb520fu/QcomPkg/Drivers/RNGDxe/RngDxe.inf
 !endif
