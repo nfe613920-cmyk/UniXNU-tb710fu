@@ -27,6 +27,9 @@
 #include <Protocol/SimpleTextIn.h>
 #include <Protocol/UniXNULoader.h>
 #include <Protocol/UniXNUMenuPlugin.h>
+#include <Protocol/AcpiTable.h>
+#include <Protocol/Rng.h>
+#include <Protocol/Smbios.h>
 #include <Protocol/Usb2HostController.h>
 #include <Protocol/UsbIo.h>
 #include "Tb520fuDiagFont.h"
@@ -239,6 +242,9 @@ ProbeProtocols (
   UINTN  ConIn      = CountProtocolHandles (&gEfiSimpleTextInProtocolGuid);
   UINTN  Usb2Hc     = CountProtocolHandles (&gEfiUsb2HcProtocolGuid);
   UINTN  UsbIo      = CountProtocolHandles (&gEfiUsbIoProtocolGuid);
+  UINTN  RngCount   = CountProtocolHandles (&gEfiRngProtocolGuid);
+  UINTN  AcpiCount  = CountProtocolHandles (&gEfiAcpiTableProtocolGuid);
+  UINTN  SmbiosCnt  = CountProtocolHandles (&gEfiSmbiosProtocolGuid);
   UINTN  QcomFn     = CountProtocolHandles (&gEfiUsbfnIoProtocolGuid);
   UINTN  QcomUsbDev = CountProtocolHandles (&gEfiUsbDeviceProtocolGuid);
   UINTN  EdkUsbDev  = CountProtocolHandles (&gUsbDeviceProtocolGuid);
@@ -249,6 +255,38 @@ ProbeProtocols (
   AddLine (Report, Loader ? DiagColorOk : DiagColorWarn,
            "  UniXNULoader=%u | SimpleFS=%u | SimpleTextIn=%u | Usb2Hc=%u | UsbIo=%u",
            (UINT32)Loader, (UINT32)Fs, (UINT32)ConIn, (UINT32)Usb2Hc, (UINT32)UsbIo);
+  if (RngCount > 0) {
+    EFI_RNG_PROTOCOL  *Rng = NULL;
+    UINT64            Sample = 0;
+    EFI_STATUS        RngSt = gBS->LocateProtocol (&gEfiRngProtocolGuid, NULL, (VOID **)&Rng);
+    if (!EFI_ERROR (RngSt) && Rng != NULL) {
+      RngSt = Rng->GetRNG (Rng, NULL, sizeof (Sample), (UINT8 *)&Sample);
+    }
+    AddLine (Report, !EFI_ERROR (RngSt) ? DiagColorOk : DiagColorWarn,
+             "  Platform: Rng=%u (sample=0x%016Lx %r) | AcpiTbl=%u | Smbios=%u",
+             (UINT32)RngCount, Sample, RngSt, (UINT32)AcpiCount, (UINT32)SmbiosCnt);
+  } else {
+    AddLine (Report, DiagColorDim,
+             "  Platform: Rng=%u | AcpiTbl=%u | Smbios=%u",
+             (UINT32)RngCount, (UINT32)AcpiCount, (UINT32)SmbiosCnt);
+  }
+  if (UsbIo > 0) {
+    EFI_HANDLE  *UsbHandles = NULL;
+    UINTN       UsbNum = 0;
+    if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &UsbNum, &UsbHandles)) && UsbHandles != NULL) {
+      for (UINTN u = 0; u < UsbNum && u < 6; u++) {
+        EFI_USB_IO_PROTOCOL        *Io = NULL;
+        EFI_USB_DEVICE_DESCRIPTOR  DevDesc;
+        if (!EFI_ERROR (gBS->HandleProtocol (UsbHandles[u], &gEfiUsbIoProtocolGuid, (VOID **)&Io)) &&
+            Io != NULL && !EFI_ERROR (Io->UsbGetDeviceDescriptor (Io, &DevDesc))) {
+          AddLine (Report, DiagColorOk,
+                   "  USB[%u]: VID=0x%04x PID=0x%04x Class=0x%02x/0x%02x",
+                   (UINT32)u, DevDesc.IdVendor, DevDesc.IdProduct, DevDesc.DeviceClass, DevDesc.DeviceSubClass);
+        }
+      }
+      FreePool (UsbHandles);
+    }
+  }
   AddLine (Report, (EdkUsbDev && FbTrans) ? DiagColorOk : DiagColorDim,
            "  USB Dev: QcomUsbfn=%u QcomUsbDev=%u Edk2UsbDev=%u | Fastboot: Plat=%u Trans=%u",
            (UINT32)QcomFn, (UINT32)QcomUsbDev, (UINT32)EdkUsbDev, (UINT32)FbPlat, (UINT32)FbTrans);

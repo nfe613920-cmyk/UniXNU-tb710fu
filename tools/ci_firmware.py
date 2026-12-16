@@ -52,6 +52,19 @@ UFS_REQUIRED = [
     'QcomPkg/Drivers/UFSDxe/UFSDxe.inf',
 ]
 
+# Opt-in USB Host (XHCI) + Hardware RNG peripheral chain (TB520FU_ENABLE_USB=1,
+# requires TB520FU_ENABLE_UFS=1).
+USB_REQUIRED = [
+    'QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf',
+    'QcomPkg/Drivers/I2CDxe/I2CDxe.inf',
+    'QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf',
+    'QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf',
+    'QcomPkg/Drivers/XhciDxe/XhciDxe.inf',
+    'QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf',
+    'QcomPkg/Drivers/UsbInitDxe/UsbInitDxe.inf',
+    'QcomPkg/Drivers/RNGDxe/RngDxe.inf',
+]
+
 
 def _extract_stock_uefi_modules(stock_img: Path) -> dict[str, dict[str, bytes]]:
     """Extract PE32 and DXE_DEPEX payloads keyed by lowercase FFS FILE_GUID from a stock Qualcomm ELF uefi.img."""
@@ -133,18 +146,28 @@ def _extract_stock_uefi_modules(stock_img: Path) -> dict[str, dict[str, bytes]]:
     return found
 
 
-def _overlay_stock_tb520fu_ufs(board_view: Path, stock_img: Path) -> str:
-    """Replace staged giulia UFS-chain PE32/DEPEX files with native TB520FU binaries from stock uefi_b.img."""
+def _overlay_stock_tb520fu_modules(board_view: Path, stock_img: Path, required: list[str]) -> str:
+    """Replace staged giulia PE32/DEPEX files with native TB520FU binaries from stock uefi_b.img."""
     stock_mods = _extract_stock_uefi_modules(stock_img)
-    # Verified SM8650 patches matching Project-Silicium/Device-Binaries giulia:
-    # - ClockDxe @ 0xa810: skip power-domain teardown (prevents black screen on live display)
-    # - UFSDxe   @ 0xa468: issue START_STOP_UNIT(Active) before WLUN 0xD0 ready check
+    # Verified SM8650/TB520FU patches:
+    # - ClockDxe     @ 0xa810 : skip power-domain teardown (prevents black screen on live display)
+    # - UFSDxe       @ 0xa468 : issue START_STOP_UNIT(Active) before WLUN 0xD0 ready check
+    # - SPMI         @ 0x154c : return EFI_SUCCESS from ReadModifyWriteLongByte (prevents SPMI write lockup)
+    # - PmicDxe      @ 0x1b8b8: return EFI_SUCCESS from SPMI WriteLong wrapper (prevents rail teardown/black screen)
+    # - PmicDxe      @ 0x17600: return error cleanly from pm_app_chg.c +355 BATT_THERM_OHMS ADC failure instead of ASSERT
+    # - UsbConfigDxe @ 0x561c : skip ACPI DSDT USB0 table patch when no ACPI DSDT is loaded
     patches = {
-        '4db5dea6-5302-4d1a-8a82-677a683b0d29': (0xa810, bytes.fromhex('96ffff97'), bytes.fromhex('e0031f2a')),
-        '0d35cd8e-97ea-4f9a-96af-0f0d89f76567': (0xa468, bytes.fromhex('4505009480fdff35'), bytes.fromhex('210080528f050094')),
+        '4db5dea6-5302-4d1a-8a82-677a683b0d29': [(0xa810, bytes.fromhex('96ffff97'), bytes.fromhex('e0031f2a'))],
+        '0d35cd8e-97ea-4f9a-96af-0f0d89f76567': [(0xa468, bytes.fromhex('4505009480fdff35'), bytes.fromhex('210080528f050094'))],
+        '2a7b4bef-80cd-49e1-b473-374ba4d673fc': [(0x154c, bytes.fromhex('400500b4fd7bbaa9'), bytes.fromhex('e0031f2ac0035fd6'))],
+        '5776232e-082d-4b75-9a0e-fe1d13f7a5d9': [
+            (0x1b8b8, bytes.fromhex('fd7bbfa9fd030091'), bytes.fromhex('e0031f2ac0035fd6')),
+            (0x17600, bytes.fromhex('81000090'), bytes.fromhex('12000014')),
+        ],
+        'cd823a4d-7dec-4531-ae5d-4134fa4127b8': [(0x561c, bytes.fromhex('a8010034'), bytes.fromhex('0d000014'))],
     }
     replaced = 0
-    for rel in UFS_REQUIRED:
+    for rel in required:
         inf = board_view / rel
         text = inf.read_text(encoding='utf-8')
         gm = re.search(r'^\s*FILE_GUID\s*=\s*([0-9A-Fa-f-]{36})', text, re.M)
@@ -156,10 +179,10 @@ def _overlay_stock_tb520fu_ufs(board_view: Path, stock_img: Path) -> str:
             raise SystemExit(f'Stock TB520FU image missing module {rel} ({guid})')
         pe32 = bytearray(mod['pe32'])
         if guid in patches:
-            off, orig, repl = patches[guid]
-            if bytes(pe32[off:off + len(orig)]) != orig:
-                raise SystemExit(f'Unexpected instruction bytes at 0x{off:x} in stock {rel}')
-            pe32[off:off + len(repl)] = repl
+            for off, orig, repl in patches[guid]:
+                if bytes(pe32[off:off + len(orig)]) != orig:
+                    raise SystemExit(f'Unexpected instruction bytes at 0x{off:x} in stock {rel}')
+                pe32[off:off + len(repl)] = repl
         pe_m = re.search(r'^\s*PE32\|([^|]+)\|', text, re.M)
         if not pe_m:
             raise SystemExit('Missing PE32 entry in ' + str(inf))
@@ -176,11 +199,15 @@ def main():
     parser.add_argument('mode', choices=['build', 'collect'])
     parser.add_argument('--ufs', action='store_true',
                         help='build with the opt-in UFS publication chain (TB520FU_ENABLE_UFS=1)')
+    parser.add_argument('--usb', action='store_true',
+                        help='build with the opt-in USB Host (XHCI) + RNG chain (implies --ufs)')
     parser.add_argument('--lzma', action='store_true',
                         help='apply the DarwinBoot LZMA kernel patch and build that loader variant')
     parser.add_argument('--stock-uefi', type=Path, default=None,
-                        help='optional local TB520FU stock uefi_a/uefi_b ELF image to source native UFS DXEs from')
+                        help='optional local TB520FU stock uefi_a/uefi_b ELF image to source native DXEs from')
     args = parser.parse_args()
+    if args.usb:
+        args.ufs = True
     source, uefi = ROOT / '.work/UniXNU', ROOT / '.work/uefi-sheng'
     output = ROOT / '.work/firmware-artifacts'
     output.mkdir(parents=True, exist_ok=True)
@@ -248,6 +275,14 @@ def main():
             raise SystemExit('Could not enable TB520FU_ENABLE_UFS exactly once in the deployed DSC')
         dsc.write_text(replaced, encoding='utf-8')
         os.environ['UNIXNU_ENABLE_UFS'] = '1'
+    if args.usb:
+        dsc = uefi / 'Platforms/Lenovo/tb520fuPkg/tb520fu.dsc'
+        text = dsc.read_text(encoding='utf-8')
+        replaced, count = re.subn(r'^(\s*TB520FU_ENABLE_USB\s*=\s*)0(\s*)$', r'\g<1>1\2', text, flags=re.M)
+        if count != 1:
+            raise SystemExit('Could not enable TB520FU_ENABLE_USB exactly once in the deployed DSC')
+        dsc.write_text(replaced, encoding='utf-8')
+        os.environ['UNIXNU_ENABLE_USB'] = '1'
     driver = [sys.executable, str(source / 'unixnu')]
     common = ['-D', str(ROOT), '--os', PROFILE]
     command(driver + ['defconfig', 'tb710fu_macos_defconfig'] + common, source, output / 'defconfig.log')
@@ -321,17 +356,18 @@ def main():
             if candidate.is_file():
                 stock_uefi = candidate
         ufs_binary_source = 'giulia-fallback'
+        vendor_required = list(UFS_REQUIRED) + (list(USB_REQUIRED) if args.usb else [])
         if stock_uefi is not None:
-            ufs_binary_source = _overlay_stock_tb520fu_ufs(board_view, stock_uefi)
-        for name in UFS_REQUIRED:
+            ufs_binary_source = _overlay_stock_tb520fu_modules(board_view, stock_uefi, vendor_required)
+        for name in vendor_required:
             if not (board_view / name).is_file():
-                raise SystemExit('UFS chain INF missing from the published set: ' + name)
+                raise SystemExit('Peripheral chain INF missing from the published set: ' + name)
     else:
         # board.toml lists {uefi}/Binaries/tb710fu in [firmware.packages], but only
         # the --ufs build materialises it. EDK2 errors with 'One Path in
         # PACKAGES_PATH doesn't exist' for a missing directory, so create an empty
         # one for the non-UFS variants (baseline and --lzma). It contributes no
-        # modules because the gate in tb520fu.dsc is off.
+        # modules because the gate in tb710fu.dsc is off.
         board_view = uefi / 'Binaries/tb520fu'
         board_view.mkdir(parents=True, exist_ok=True)
     command(driver + ['build', 'firmware', '--uefi', str(uefi), '--target', 'DEBUG', '-j', '3'] + common, source, output / 'build-firmware.log')
@@ -359,8 +395,9 @@ def main():
             raise SystemExit('Required module not found in actual nested FFS volumes: ' + name)
         modules.append({'inf': name, 'file_guid': match.group(1).lower()})
     ufs_modules = []
+    usb_modules = []
     if args.ufs:
-        # The vendor set lives under the Binaries/tb710fu package root, which is not
+        # The vendor set lives under the Binaries/tb520fu package root, which is not
         # in the board's [firmware.packages] list; resolve it against the UEFI checkout.
         for name in UFS_REQUIRED:
             inf = uefi / 'Binaries/tb520fu' / name
@@ -370,9 +407,18 @@ def main():
             if not match or match.group(1).lower() not in parsed['file_guids']:
                 raise SystemExit('UFS chain module not found in actual nested FFS volumes: ' + name)
             ufs_modules.append({'inf': 'Binaries/tb520fu/' + name, 'file_guid': match.group(1).lower()})
-        for name in modules + ufs_modules:
+        if args.usb:
+            for name in USB_REQUIRED:
+                inf = uefi / 'Binaries/tb520fu' / name
+                if not inf.is_file():
+                    raise SystemExit('USB chain INF missing from the pinned UEFI checkout: ' + name)
+                match = re.search(r'^\s*FILE_GUID\s*=\s*([0-9A-Fa-f-]{36})', inf.read_text(), re.M)
+                if not match or match.group(1).lower() not in parsed['file_guids']:
+                    raise SystemExit('USB chain module not found in actual nested FFS volumes: ' + name)
+                usb_modules.append({'inf': 'Binaries/tb520fu/' + name, 'file_guid': match.group(1).lower()})
+        for name in modules + ufs_modules + usb_modules:
             if name['inf'].endswith(('DisplayDxe.inf', 'VcsDxe.inf')):
-                raise SystemExit('Black-screen vendor module present in the UFS volume: ' + name['inf'])
+                raise SystemExit('Black-screen vendor module present in the UFS/USB volume: ' + name['inf'])
     overlay = [{'path': str(path.relative_to(ROOT / 'firmware/overlay')), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
                for path in sorted((ROOT / 'firmware/overlay').rglob('*')) if path.is_file() and '__pycache__' not in path.parts]
     # Also verify the patched DarwinBoot made it into the FD. Its FILE_GUID is
@@ -397,6 +443,7 @@ def main():
               'vendor_binary_inputs': bool(args.ufs), 'uefi_secure_boot': 'development-disabled',
               'abl_changed': False, 'hardware_boot_verified': False,
               'ufs_chain': {'enabled': bool(args.ufs), 'source': ufs_binary_source if args.ufs else None, 'modules': ufs_modules},
+              'usb_chain': {'enabled': bool(args.usb), 'modules': usb_modules},
               'lzma_kernel': {'enabled': bool(args.lzma), 'darwinboot_patched': lzma_verified}}
     report['input'] = {'driver': REQUIRED[9], 'host_model_test': 'PASS',
                        'physical_keys_verified': False, 'pmic_configuration_writes': False}
