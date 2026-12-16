@@ -108,8 +108,11 @@ def main():
     require(apriori.index(required[11]) < apriori.index('MdeModulePkg/Universal/BdsDxe/BdsDxe.inf'), 'Diagnostics plugin must dispatch before BDS')
 
     ufs_enabled = re.search(r'^\s*TB520FU_ENABLE_UFS\s*=\s*1\s*$', dsc, re.M) is not None
+    usb_enabled = re.search(r'^\s*TB520FU_ENABLE_USB\s*=\s*1\s*$', dsc, re.M) is not None
+    if usb_enabled:
+        require(ufs_enabled, 'TB520FU_ENABLE_USB requires TB520FU_ENABLE_UFS=1')
     if ufs_enabled:
-        allowed_vendor = (
+        allowed_vendor = [
             'Binaries/tb520fu/QcomPkg/Drivers/EnvDxe/EnvDxeEnhanced.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/SmemDxe/SmemDxe.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/DALSYSDxe/DALSYSDxe.inf',
@@ -126,26 +129,39 @@ def main():
             'Binaries/tb520fu/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/TzDxe/ScmDxeCompat.inf',
             'Binaries/tb520fu/QcomPkg/Drivers/UFSDxe/UFSDxe.inf',
-        )
+        ]
+        if usb_enabled:
+            allowed_vendor.extend([
+                'Binaries/tb520fu/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/I2CDxe/I2CDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/XhciPciEmulationDxe/XhciPciEmulationDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/XhciDxe/XhciDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/UsbInitDxe/UsbInitDxe.inf',
+                'Binaries/tb520fu/QcomPkg/Drivers/RNGDxe/RngDxe.inf',
+            ])
         for path in allowed_vendor:
-            require('INF ' + path in fv, 'UFS chain module missing from DXE/APRIORI: ' + path)
-            require(path in dsc, 'UFS chain module not declared in DSC Components: ' + path)
+            require('INF ' + path in fv, 'Peripheral chain module missing from DXE/APRIORI: ' + path)
+            require(path in dsc, 'Peripheral chain module not declared in DSC Components: ' + path)
         still_forbidden = ('VcsDxe.inf', 'DisplayDxe.inf',
-                           'GpiDxe.inf', 'SPIDxe.inf', 'I2CDxe.inf', 'SdccDxe.inf',
+                           'GpiDxe.inf', 'SPIDxe.inf', 'SdccDxe.inf',
                            'RamManagerDxe.inf')
+        if not usb_enabled:
+            still_forbidden = still_forbidden + ('I2CDxe.inf',)
         for token in still_forbidden:
             require(token not in fv and token not in dsc,
-                    'Black-screen vendor module must stay out of the UFS gate: ' + token)
+                    'Black-screen vendor module must stay out of the UFS/USB gate: ' + token)
         forbidden = still_forbidden
     else:
         forbidden = ('Binaries/', 'ClockDxe.inf', 'SPMIDxe.inf', 'DisplayDxe.inf', 'RamManagerDxe.inf')
 
-    def strip_ufs_gate(text):
+    def strip_optin_gates(text):
         out = []
         depth = 0
         for line in text.splitlines(keepends=True):
             stripped = line.strip()
-            if depth == 0 and re.match(r'^!if\s+.*TB520FU_ENABLE_UFS.*==\s*1', stripped):
+            if depth == 0 and re.match(r'^!if\s+.*TB520FU_ENABLE_(?:UFS|USB).*==\s*1', stripped):
                 depth = 1
                 continue
             if depth:
@@ -164,7 +180,7 @@ def main():
         require(path.suffix.lower() not in ('.efi', '.fd', '.img', '.pem', '.key'), 'Binary or key in source overlay')
         if path.suffix.lower() not in ('.c', '.h', '.inf', '.dsc', '.fdf', '.inc', '.toml'):
             continue
-        content = strip_ufs_gate(path.read_text(encoding='utf-8'))
+        content = strip_optin_gates(path.read_text(encoding='utf-8'))
         require(not any(token in content for token in forbidden), 'Forbidden firmware path in ' + str(path.relative_to(overlay)))
         require(not re.search(r'(?<![A-Za-z0-9])/(?:opt|home|mnt|Users)/', content) and not re.search(r'(?<![A-Za-z0-9])[A-Za-z]:[/\\]', content), 'Absolute local path in board source')
 
