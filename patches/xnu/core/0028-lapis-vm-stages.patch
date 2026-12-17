@@ -1,0 +1,166 @@
+Subject: [PATCH] TB520FU: record VM bootstrap stages in kernel RAM only
+
+--- a/osfmk/vm/vm_resident.c
++++ b/osfmk/vm/vm_resident.c
+@@ -2106,6 +2106,22 @@
+ }
+ 
+ 
++/* TB520FU RAM diagnostic. Single aligned store, no pointers or device I/O. */
++#if defined(__arm64__)
++static volatile uint64_t lapis_vm_stage __attribute__((aligned(128), used));
++
++static inline __attribute__((always_inline)) void
++lapis_vm_record(uint32_t step, uint32_t count)
++{
++	uint32_t data = (step << 24) | (count & 0xffffffU);
++	uint16_t check = (uint16_t)~(data ^ (data >> 16));
++	lapis_vm_stage = 0x564d000000000000ULL | ((uint64_t)data << 16) | check;
++	__asm__ volatile ("dc cvac, %0\n\tdsb sy" : : "r" (&lapis_vm_stage) : "memory");
++}
++#else
++#define lapis_vm_record(step, count) ((void)0)
++#endif
++
+ /*
+  *	vm_page_bootstrap:
+  *
+@@ -2350,7 +2366,9 @@
+ 	 */
+ 
+ 	kernel_debug_string_early("pmap_startup");
++	lapis_vm_record(1, 0);
+ 	pmap_startup(&virtual_space_start, &virtual_space_end);
++	lapis_vm_record(22, 0);
+ 	virtual_space_start = round_page(virtual_space_start);
+ 	virtual_space_end = trunc_page(virtual_space_end);
+ 
+@@ -2479,6 +2497,9 @@
+ 	if (os_add_overflow(addr, size, &end)) {
+ 		panic("pmap_steal_memory() overflow, addr: %lx, size: 0x%lx", addr, size);
+ 	}
++	if (might_free) {
++		lapis_vm_record(6, 0);
++	}
+ 	while (map_addr < end) {
+ #if defined(__x86_64__)
+ 		/*
+@@ -2511,6 +2532,9 @@
+ #if defined(__x86_64__)
+ 		pmap_pre_expand(kernel_pmap, map_addr);
+ #endif
++		if (might_free && map_addr == round_page(addr)) {
++			lapis_vm_record(7, 0);
++		}
+ 		pmap_flags = flags ? flags : VM_WIMG_USE_DEFAULT;
+ 
+ #if HAS_MTE
+@@ -2531,6 +2555,9 @@
+ 			    (unsigned long)map_addr, phys_page);
+ 		}
+ 		map_addr += PAGE_SIZE;
++		if (might_free && (map_addr == round_page(addr) + PAGE_SIZE || !(((map_addr - round_page(addr)) >> PAGE_SHIFT) & 255U))) {
++			lapis_vm_record(8, (uint32_t)((map_addr - round_page(addr)) >> PAGE_SHIFT));
++		}
+ 
+ 		/*
+ 		 * Account for newly stolen memory
+@@ -2639,8 +2666,11 @@
+ 	/*
+ 	 * Initialize and release the page frames.
+ 	 */
++	lapis_vm_record(2, 0);
+ 	kernel_debug_string_early("page_frame_init");
++	lapis_vm_record(3, 0);
+ 	absolutetime_to_nanoseconds(mach_absolute_time(), &start_ns);
++	lapis_vm_record(4, 0);
+ 	if (fillval) {
+ 		kprintf("Filling vm_pages with pattern: 0x%x\n", fillval);
+ 	}
+@@ -2669,8 +2699,10 @@
+ 	npages  = (uint32_t)((mem_sz + divisor - 1) / divisor); /* scaled to include the vm_page_ts */
+ 
+ 
++	lapis_vm_record(5, npages);
+ 	vm_pages     = pmap_steal_freeable_memory(npages * sizeof(struct vm_page));
+ 	vm_pages_end = vm_page_get(npages);
++	lapis_vm_record(9, npages);
+ 
+ #if CONFIG_SECLUDED_MEMORY
+ 	/*
+@@ -2730,9 +2762,14 @@
+ #endif /* defined(__x86_64__) */
+ 
+ 
++	lapis_vm_record(10, npages);
+ 	vm_free_page_lock();
++	lapis_vm_record(11, npages);
+ 
+ 	for (uint32_t i = 0; i < npages && pmap_next_page(&phys_page); i++) {
++		if (i == 0) {
++			lapis_vm_record(12, 0);
++		}
+ #if XNU_VM_HAS_DELAYED_PAGES
+ 		if (phys_page < max_valid_low_ppnum) {
+ 			++low_page_count;
+@@ -2769,7 +2806,13 @@
+ #endif /* !XNU_VM_HAS_LINEAR_PAGES_ARRAY */
+ 
+ 		++vm_pages_count;
++		if (i == 0) {
++			lapis_vm_record(13, 0);
++		}
+ 		vm_page_init(vm_page_get(i), phys_page);
++		if (i == 0 || !((i + 1) & 4095U)) {
++			lapis_vm_record(14, i + 1);
++		}
+ #ifdef PMAP_HAS_EXCLUDED_PAGES
+ 		if (pmap_page_is_excluded(phys_page)) {
+ 			/*
+@@ -2786,13 +2829,18 @@
+ 			fillPage(phys_page, fillval);
+ 		}
+ 		if (vm_himemory_mode) {
++			if (i == 0 || !((i + 1) & 4095U)) {
++				lapis_vm_record(15, i + 1);
++			}
+ 			vm_page_release_startup(vm_page_get(i));
+ 		}
+ 	}
+ 
+ 	vm_page_pages = vm_pages_count - vm_page_excluded_pages; /* used to report to user space */
++	lapis_vm_record(16, vm_pages_count);
+ 
+ 	if (!vm_himemory_mode) {
++		lapis_vm_record(17, vm_pages_count);
+ 		/*
+ 		 * Only the entries initialized above stand for pages. npages is an
+ 		 * estimate made before the array was stolen and can exceed their number;
+@@ -2800,6 +2848,9 @@
+ 		 * page numbers at and above avail_end.
+ 		 */
+ 		for (uint32_t i = vm_pages_count; i-- > 0;) {
++			if (i + 1 == vm_pages_count || !(i & 4095U)) {
++				lapis_vm_record(18, i + 1);
++			}
+ 			/* skip retired pages */
+ 			if (!VMP_ERROR_GET(vm_page_get(i))) {
+ 				vm_page_release_startup(vm_page_get(i));
+@@ -2807,7 +2858,9 @@
+ 		}
+ 	}
+ 
++	lapis_vm_record(19, vm_pages_count);
+ 	vm_free_page_unlock();
++	lapis_vm_record(20, vm_pages_count);
+ 
+ 	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
+ 	printf("pmap_startup() init/release time: %lld microsec\n",
+@@ -2823,6 +2876,7 @@
+ 	 * Validate packing will work properly.  This needs to be done last
+ 	 * after vm_pages_count has been computed.
+ 	 */
++	lapis_vm_record(21, npages);
+ 	if (npages >= VM_PAGE_PACKED_FROM_ARRAY) {
+ 		panic("pmap_startup(): too many pages to support vm_page packing");
+ 	}
