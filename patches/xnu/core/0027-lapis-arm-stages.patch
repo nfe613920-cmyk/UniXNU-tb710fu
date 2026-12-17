@@ -1,0 +1,143 @@
+Subject: [PATCH] TB520FU: record early arm_init stages in kernel RAM only
+
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -227,6 +227,16 @@
+ extern vm_offset_t segLOWESTAuxKC, segHIGHESTAuxKC, segLOWESTROAuxKC, segHIGHESTROAuxKC;
+ extern vm_offset_t segLOWESTRXAuxKC, segHIGHESTRXAuxKC, segHIGHESTNLEAuxKC;
+ 
++/* TB520FU diagnostic kernel only. Record in kernel RAM without firmware or storage. */
++static volatile uint64_t lapis_arm_stage __attribute__((aligned(128), used));
++
++static inline __attribute__((always_inline)) void
++lapis_record_stage(unsigned int stage)
++{
++	lapis_arm_stage = 0x5442353200000000ULL | ((uint64_t)stage << 16) | (stage ^ 0xffffU);
++	__asm__ volatile ("dc cvac, %0\n\tdsb sy" : : "r" (&lapis_arm_stage) : "memory");
++}
++
+ static void
+ arm_slide_rebase_and_sign_image(void)
+ {
+@@ -263,8 +273,10 @@
+ 		 */
+ 		const void *collection_base_pointers[KCNumKinds] = {[0] = kc_mh, };
+ 		kernel_collection_slide((struct mach_header_64 *)kc_mh, collection_base_pointers);
++		lapis_record_stage(2);
+ 
+ 		PE_set_kc_header(KCKindPrimary, kc_mh, slide);
++		lapis_record_stage(3);
+ 
+ 		/*
+ 		 * iBoot doesn't slide load command vmaddrs in an MH_FILESET kernel
+@@ -275,8 +287,10 @@
+ 		    (uintptr_t *)&segLOWESTKC, (uintptr_t *)&segHIGHESTKC,
+ 		    (uintptr_t *)&segLOWESTROKC, (uintptr_t *)&segHIGHESTROKC,
+ 		    NULL, NULL, NULL);
++		lapis_record_stage(4);
+ #if defined(HAS_APPLE_PAC)
+ 		OSRuntimeSignStructorsInFileset(kc_mh);
++		lapis_record_stage(5);
+ #endif /* defined(HAS_APPLE_PAC) */
+ 	} else {
+ 		/*
+@@ -357,19 +371,24 @@
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++	lapis_record_stage(1);
+ 	arm_slide_rebase_and_sign_image();
++	lapis_record_stage(6);
+ 
+ 	arm_static_if_init(args);
++	lapis_record_stage(7);
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+ 	const_boot_args = *args;
+ 	BootArgs = args = &const_boot_args;
++	lapis_record_stage(8);
+ 
+ #if APPLEVIRTUALPLATFORM
+ 	reset_vector_vaddr = (vm_offset_t) &LowResetVectorBase;
+ #endif /* APPLEVIRTUALPLATFORM */
+ 
+ 	cpu_data_init(&BootCpuData);
++	lapis_record_stage(9);
+ #if defined(HAS_APPLE_PAC)
+ 	/* bootstrap cpu process dependent key for kernel has been loaded by start.s */
+ 	BootCpuData.rop_key = ml_default_rop_pid();
+@@ -377,6 +396,7 @@
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	lapis_record_stage(10);
+ 	boot_progress_init();
+ 
+ #if __arm64__
+@@ -471,6 +491,7 @@
+ #endif
+ 
+ 	ml_parse_cpu_topology();
++	lapis_record_stage(11);
+ 
+ 
+ 	boot_cpu_id = ml_get_boot_cpu_number();
+@@ -493,6 +514,7 @@
+ 	thread->machine.pcpu_data_base_and_cpu_number =
+ 	    ml_make_pcpu_base_and_cpu_number(0, BootCpuData.cpu_number);
+ 	machine_set_current_thread(thread);
++	lapis_record_stage(12);
+ 
+ 	/*
+ 	 * Preemption is enabled for this thread so that it can lock mutexes without
+@@ -507,6 +529,7 @@
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+ 	kernel_startup_bootstrap();
++	lapis_record_stage(13);
+ 
+ 	/*
+ 	 * Initialize the timer callout world
+@@ -516,6 +539,7 @@
+ 	cpu_init();
+ 
+ 	processor_bootstrap();
++	lapis_record_stage(14);
+ 
+ 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
+ 		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
+@@ -582,8 +606,10 @@
+ 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
+ 
+ 	boot_progress_stage("arm_vm_init enter");
++	lapis_record_stage(15);
+ 	arm_vm_init(xmaxmem, args);
+ 	boot_progress_stage("arm_vm_init returned");
++	lapis_record_stage(16);
+ 
+ 	if (debug_boot_arg) {
+ 		patch_low_glo();
+@@ -639,6 +665,7 @@
+ 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
+ 	}
+ 	PE_create_console();
++	lapis_record_stage(17);
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
+@@ -652,6 +679,7 @@
+ 	cpu_machine_idle_init(TRUE);
+ 
+ 	PE_init_platform(TRUE, &BootCpuData);
++	lapis_record_stage(18);
+ 
+ 	/* Initialize the debug infrastructure system-wide and on the local core. */
+ 	pe_arm_debug_init_early(&BootCpuData);
+@@ -678,6 +706,7 @@
+ #endif /* KPERF */
+ 
+ 	PE_init_cpu();
++	lapis_record_stage(19);
+ #if __arm64__
+ 	apt_msg_init();
+ 	apt_msg_init_cpu();
