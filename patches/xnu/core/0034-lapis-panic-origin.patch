@@ -1,0 +1,52 @@
+Subject: [PATCH] TB520FU: record the first panic caller and format pointer during AMFI initialization
+
+diff --git a/osfmk/kern/lapis_init.h b/osfmk/kern/lapis_init.h
+--- a/osfmk/kern/lapis_init.h
++++ b/osfmk/kern/lapis_init.h
+@@ -25,6 +25,13 @@
+ 	LAPIS_INIT_COPY_STATUS,
+ 	LAPIS_INIT_INSTRUCTION,
+ 	LAPIS_INIT_UNDEFINED_PANIC,
++	LAPIS_INIT_CALLER_LO,
++	LAPIS_INIT_CALLER_HI_INV,
++	LAPIS_INIT_FORMAT_LO,
++	LAPIS_INIT_FORMAT_HI_INV,
++	LAPIS_INIT_CALLER_INV,
++	LAPIS_INIT_FORMAT_INV,
++	LAPIS_INIT_PANIC_SAVED,
+ 	LAPIS_INIT_COUNT
+ };
+ 
+@@ -43,7 +50,7 @@
+ #if defined(__arm64__)
+ 	if (lapis_init_active) {
+ 		volatile uint64_t *row = lapis_init_marks[event];
+-		uint64_t word = 0x4c38000000000000ULL | ((uint64_t)event << 32) | value;
++		uint64_t word = 0x4c40000000000000ULL | ((uint64_t)event << 32) | value;
+ 		/* Different word offsets on both cache lines survive different bit losses. */
+ 		row[0] = word;
+ 		row[5] = word;
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1261,7 +1261,19 @@
+ 	read_lbr();
+ #endif
+ 
+-	lapis_init_note(LAPIS_INIT_PANIC, reason);
++	static unsigned int lapis_panic_saved;
++	if (lapis_init_active && !__atomic_exchange_n(&lapis_panic_saved, 1U, __ATOMIC_RELAXED)) {
++		const uintptr_t format = (uintptr_t)panic_format_str;
++		lapis_init_note(LAPIS_INIT_PANIC, reason);
++		lapis_init_note(LAPIS_INIT_CALLER_LO, (uint32_t)panic_caller);
++		lapis_init_note(LAPIS_INIT_CALLER_HI_INV, ~(uint32_t)(panic_caller >> 32));
++		lapis_init_note(LAPIS_INIT_FORMAT_LO, (uint32_t)format);
++		lapis_init_note(LAPIS_INIT_FORMAT_HI_INV, ~(uint32_t)(format >> 32));
++		/* Complementary copies tolerate loss of different bits across warm reset. */
++		lapis_init_note(LAPIS_INIT_CALLER_INV, ~(uint32_t)panic_caller);
++		lapis_init_note(LAPIS_INIT_FORMAT_INV, ~(uint32_t)format);
++		lapis_init_note(LAPIS_INIT_PANIC_SAVED, 1);
++	}
+ 
+ 	/* For very early panics before XNU serial initialization. */
+ 	if (PE_kputc == NULL) {
