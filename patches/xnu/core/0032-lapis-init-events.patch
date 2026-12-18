@@ -1,0 +1,254 @@
+Subject: [PATCH] TB520FU: record early AMFI initialization and exception events in separate RAM slots
+
+diff --git a/osfmk/kern/lapis_init.h b/osfmk/kern/lapis_init.h
+new file mode 100644
+--- /dev/null
++++ b/osfmk/kern/lapis_init.h
+@@ -0,0 +1,48 @@
++#pragma once
++#include <stdint.h>
++
++/* TB520FU: independent warm-reset records for the early AMFI call. */
++enum {
++	LAPIS_INIT_CALL,
++	LAPIS_INIT_RETURN,
++	LAPIS_INIT_INTERFACE_BEGIN,
++	LAPIS_INIT_INTERFACE_DONE,
++	LAPIS_INIT_ENTITLEMENTS_BEGIN,
++	LAPIS_INIT_ENTITLEMENTS_DONE,
++	LAPIS_INIT_POLICY_BEGIN,
++	LAPIS_INIT_POLICY_INIT,
++	LAPIS_INIT_POLICY_INIT_DONE,
++	LAPIS_INIT_POLICY_RETURN,
++	LAPIS_INIT_SYNC,
++	LAPIS_INIT_SYNC_SP1,
++	LAPIS_INIT_SERROR,
++	LAPIS_INIT_PANIC,
++	LAPIS_INIT_STACK,
++	LAPIS_INIT_COUNT
++};
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++extern volatile uint32_t lapis_init_active;
++extern volatile uint64_t lapis_init_marks[LAPIS_INIT_COUNT][16];
++#ifdef __cplusplus
++}
++#endif
++
++static inline __attribute__((always_inline)) void
++lapis_init_note(unsigned int event, uint32_t value)
++{
++#if defined(__arm64__)
++	if (lapis_init_active) {
++		volatile uint64_t *row = lapis_init_marks[event];
++		uint64_t word = 0x4c37000000000000ULL | ((uint64_t)event << 32) | value;
++		/* Different word offsets on both cache lines survive different bit losses. */
++		row[0] = word;
++		row[5] = word;
++		row[13] = word;
++		__asm__ volatile ("dc cvac, %0\n\tdc cvac, %1\n\tdsb sy"
++		    : : "r" (row), "r" (row + 13) : "memory");
++	}
++#endif
++}
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -29,6 +29,7 @@
+ #define IOKIT_ENABLE_SHARED_PTR
+ 
+ extern "C" {
++#include "../../osfmk/kern/lapis_init.h"
+ #include <string.h>
+ #include <kern/clock.h>
+ #include <kern/host.h>
+@@ -8691,6 +8692,11 @@
+ 		 * BTI-c function and the clobbers are the AAPCS64 caller-saved set.
+ 		 */
+ 		LAPIS_LOAD(49, getIdentifierCString(), 0);
++		const bool lapis_amfi = lapis_load_id(getIdentifierCString()) == 2;
++		if (lapis_amfi) {
++			lapis_init_active = 1;
++			lapis_init_note(LAPIS_INIT_CALL, 0);
++		}
+ 		register uint64_t x0 __asm__("x0");
+ 		register uint64_t x16 __asm__("x16") = target;
+ 		__asm__ volatile ("blr x16"
+@@ -8700,6 +8706,10 @@
+ 		    "x17", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20",
+ 		    "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory");
+ 		result = (int)x0;
++		if (lapis_amfi) {
++			lapis_init_note(LAPIS_INIT_RETURN, (uint32_t)result);
++			lapis_init_active = 0;
++		}
+ 		LAPIS_LOAD(50, getIdentifierCString(), result);
+ 		if (result != KERN_SUCCESS) {
+ 			OSKextLog(this, kOSKextLogErrorLevel | kOSKextLogLoadFlag,
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -54,6 +54,7 @@
+  * the rights to redistribute these changes.
+  */
+ 
++#include "lapis_init.h"
+ #include <mach_assert.h>
+ #include <mach_kdp.h>
+ #include <kdp/kdp.h>
+@@ -1245,6 +1246,9 @@
+ }
+ #endif /* defined (__x86_64__) */
+ 
++volatile uint32_t lapis_init_active;
++volatile uint64_t lapis_init_marks[LAPIS_INIT_COUNT][16] __attribute__((aligned(128), used));
++
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wmissing-noreturn"
+ __mockable void
+@@ -1256,6 +1260,8 @@
+ #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
+ 	read_lbr();
+ #endif
++
++	lapis_init_note(LAPIS_INIT_PANIC, reason);
+ 
+ 	/* For very early panics before XNU serial initialization. */
+ 	if (PE_kputc == NULL) {
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1,3 +1,4 @@
++#include "../kern/lapis_init.h"
+ #include <kern/boot_progress.h>
+ /*
+  * Copyright (c) 2012-2023 Apple Inc. All rights reserved.
+@@ -680,6 +681,7 @@
+ void
+ sleh_synchronous_sp1(arm_context_t *context, uint64_t esr, vm_offset_t far __unused)
+ {
++	lapis_init_note(LAPIS_INIT_SYNC_SP1, (uint32_t)esr);
+ 	esr_exception_class_t  class = ESR_EC(esr);
+ 	arm_saved_state_t    * state = &context->ss;
+ 
+@@ -781,6 +783,7 @@
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
++	lapis_init_note(LAPIS_INIT_SYNC, (uint32_t)esr);
+ 	esr_exception_class_t  class   = ESR_EC(esr);
+ 	arm_saved_state_t    * state   = &context->ss;
+ 	thread_t               thread  = current_thread();
+@@ -3180,6 +3183,7 @@
+ void
+ sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
+ {
++	lapis_init_note(LAPIS_INIT_SERROR, (uint32_t)esr);
+ 	task_vtimer_check(current_thread());
+ 
+ 	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_EXCP_SERR_ARM, 0) | DBG_FUNC_START,
+@@ -3282,6 +3286,7 @@
+ void
+ sleh_invalid_stack(arm_context_t *context, uint64_t esr __unused, vm_offset_t far __unused)
+ {
++	lapis_init_note(LAPIS_INIT_STACK, (uint32_t)esr);
+ 	thread_t thread = current_thread();
+ 	vm_offset_t kernel_stack_bottom, sp;
+ 
+diff --git a/security/mac_base.c b/security/mac_base.c
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -69,6 +69,7 @@
+  * found in src/sys/mac/.  Sample policies may be found in src/sys/mac*.
+  */
+ 
++#include "../osfmk/kern/lapis_init.h"
+ #include <stdarg.h>
+ #include <string.h>
+ #include <security/mac_internal.h>
+@@ -633,6 +634,8 @@
+ 	int error, slot, static_entry = 0;
+ 	u_int i;
+ 
++	lapis_init_note(LAPIS_INIT_POLICY_BEGIN, 0);
++
+ 
+ 	/*
+ 	 * Some preliminary checks to make sure the policy's conf structure
+@@ -660,6 +663,7 @@
+ 		if (mpc->mpc_loadtime_flags & MPC_LOADTIME_FLAG_NOTLATE) {
+ 			printf("Module %s does not support late loading.\n",
+ 			    mpc->mpc_name);
++			lapis_init_note(LAPIS_INIT_POLICY_RETURN, EPERM);
+ 			return EPERM;
+ 		}
+ 		mac_policy_grab_exclusive();
+@@ -690,6 +694,7 @@
+ 		mac_policy_list.chunks++;
+ #else
+ 		printf("out of space in mac_policy_list.\n");
++		lapis_init_note(LAPIS_INIT_POLICY_RETURN, ENOMEM);
+ 		return ENOMEM;
+ #endif /* XNU_TARGET_OS_OSX */
+ 	}
+@@ -766,7 +771,9 @@
+ 	/* Per-policy initialization. */
+ 	printf("calling mpo_policy_init for %s\n", mpc->mpc_name);
+ 	if (mpc->mpc_ops->mpo_policy_init != NULL) {
++		lapis_init_note(LAPIS_INIT_POLICY_INIT, 0);
+ 		(*(mpc->mpc_ops->mpo_policy_init))(mpc);
++		lapis_init_note(LAPIS_INIT_POLICY_INIT_DONE, 0);
+ 	}
+ 
+ 	if (mac_late && mpc->mpc_ops->mpo_policy_initbsd != NULL) {
+@@ -785,6 +792,7 @@
+ 	printf("Security policy loaded: %s (%s)\n", mpc->mpc_fullname,
+ 	    mpc->mpc_name);
+ 
++	lapis_init_note(LAPIS_INIT_POLICY_RETURN, 0);
+ 	return 0;
+ 
+ out:
+@@ -792,6 +800,7 @@
+ 		mac_policy_release_exclusive();
+ 	}
+ 
++	lapis_init_note(LAPIS_INIT_POLICY_RETURN, error);
+ 	return error;
+ }
+ 
+diff --git a/libkern/amfi/amfi.c b/libkern/amfi/amfi.c
+--- a/libkern/amfi/amfi.c
++++ b/libkern/amfi/amfi.c
+@@ -1,3 +1,4 @@
++#include "../../osfmk/kern/lapis_init.h"
+ #include <libkern/libkern.h>
+ #include <libkern/section_keywords.h>
+ #include <libkern/amfi/amfi.h>
+@@ -17,6 +18,7 @@
+ void
+ amfi_interface_register(const amfi_t *mfi)
+ {
++	lapis_init_note(LAPIS_INIT_INTERFACE_BEGIN, 0);
+ 	if (amfi) {
+ 		panic("AppleMobileFileIntegrity interface already set");
+ 	}
+@@ -29,13 +31,16 @@
+ 		mfi = &amfi_darwin26;
+ 	}
+ 	amfi = mfi;
++	lapis_init_note(LAPIS_INIT_INTERFACE_DONE, 0);
+ }
+ 
+ void
+ amfi_core_entitlements_register(const CEKernelAPI_t *implementation)
+ {
++	lapis_init_note(LAPIS_INIT_ENTITLEMENTS_BEGIN, 0);
+ 	if (libCoreEntitlements) {
+ 		panic("libCoreEntitlements interface already set");
+ 	}
+ 	libCoreEntitlements = implementation;
++	lapis_init_note(LAPIS_INIT_ENTITLEMENTS_DONE, 0);
+ }
