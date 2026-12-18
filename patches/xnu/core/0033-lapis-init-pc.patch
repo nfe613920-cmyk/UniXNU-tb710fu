@@ -1,0 +1,63 @@
+Subject: [PATCH] TB520FU: retain kernel exception PC and instruction during early AMFI initialization
+
+diff --git a/osfmk/kern/lapis_init.h b/osfmk/kern/lapis_init.h
+--- a/osfmk/kern/lapis_init.h
++++ b/osfmk/kern/lapis_init.h
+@@ -18,6 +18,13 @@
+ 	LAPIS_INIT_SERROR,
+ 	LAPIS_INIT_PANIC,
+ 	LAPIS_INIT_STACK,
++	LAPIS_INIT_PC_LO,
++	LAPIS_INIT_PC_HI,
++	LAPIS_INIT_SLIDE_LO,
++	LAPIS_INIT_SLIDE_HI,
++	LAPIS_INIT_COPY_STATUS,
++	LAPIS_INIT_INSTRUCTION,
++	LAPIS_INIT_UNDEFINED_PANIC,
+ 	LAPIS_INIT_COUNT
+ };
+ 
+@@ -36,7 +43,7 @@
+ #if defined(__arm64__)
+ 	if (lapis_init_active) {
+ 		volatile uint64_t *row = lapis_init_marks[event];
+-		uint64_t word = 0x4c37000000000000ULL | ((uint64_t)event << 32) | value;
++		uint64_t word = 0x4c38000000000000ULL | ((uint64_t)event << 32) | value;
+ 		/* Different word offsets on both cache lines survive different bit losses. */
+ 		row[0] = word;
+ 		row[5] = word;
+diff --git a/osfmk/arm64/sleh.c b/osfmk/arm64/sleh.c
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1204,7 +1204,22 @@
+ 	mach_msg_type_number_t     numcodes  = 2;
+ 	uint32_t                   instr     = 0;
+ 
+-	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
++	const uint64_t pc = get_saved_state_pc(state);
++	const bool lapis_kernel = lapis_init_active && PSR64_IS_KERNEL(get_saved_state_cpsr(state));
++	if (lapis_kernel) {
++		lapis_init_note(LAPIS_INIT_PC_LO, (uint32_t)pc);
++		lapis_init_note(LAPIS_INIT_PC_HI, (uint32_t)(pc >> 32));
++		lapis_init_note(LAPIS_INIT_SLIDE_LO, (uint32_t)vm_kernel_slide);
++		lapis_init_note(LAPIS_INIT_SLIDE_HI, (uint32_t)(vm_kernel_slide >> 32));
++	}
++	/* Use the instruction fetched by the exception handler itself. */
++	int copy_status = COPYIN(pc, (char *)&instr, sizeof(instr));
++	if (lapis_kernel) {
++		lapis_init_note(LAPIS_INIT_COPY_STATUS, (uint32_t)copy_status);
++		if (copy_status == 0) {
++			lapis_init_note(LAPIS_INIT_INSTRUCTION, instr);
++		}
++	}
+ 
+ #if CONFIG_DTRACE
+ 
+@@ -1265,6 +1280,7 @@
+ 			(void) ml_set_interrupts_enabled(interrupt_state);
+ 			return;
+ 		} else {
++			lapis_init_note(LAPIS_INIT_UNDEFINED_PANIC, 1);
+ 			panic("Undefined kernel instruction: pc=%p instr=%x", (void*)get_saved_state_pc(state), instr);
+ 		}
+ 	}
