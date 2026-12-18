@@ -1,0 +1,454 @@
+Subject: [PATCH] TB520FU: trace AMFI dependency loading and initialization in RAM
+
+--- a/libsa/bootstrap.cpp
++++ b/libsa/bootstrap.cpp
+@@ -503,7 +503,7 @@
+ 
+ /* TB520FU diagnostics: stage and numeric extension ID only. */
+ #if defined(__arm64__)
+-static volatile uint64_t lapis_kext_stage __attribute__((aligned(128), used));
++extern volatile uint64_t lapis_kext_stage;
+ 
+ static inline __attribute__((always_inline)) void
+ lapis_kext_record(uint32_t step, uint32_t detail)
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -6068,6 +6068,96 @@
+ 	return isLoadable;
+ }
+ 
++/* TB520FU early boot: retain the last 32 AMFI load events in kernel RAM. */
++#if defined(__arm64__)
++extern volatile uint64_t lapis_kext_stage;
++volatile uint64_t lapis_kext_stage __attribute__((aligned(128), used));
++static volatile uint64_t lapis_load_events[32] __attribute__((aligned(128), used));
++static uint32_t lapis_load_seq;
++
++static uint32_t
++lapis_load_id(const char *name)
++{
++	if (!name) {
++		return 0;
++	}
++	if (strcmp(name, "com.apple.AppleSystemPolicy") == 0) {
++		return 1;
++	}
++	if (strcmp(name, "com.apple.driver.AppleMobileFileIntegrity") == 0) {
++		return 2;
++	}
++	if (strcmp(name, "com.apple.iokit.EndpointSecurity") == 0) {
++		return 3;
++	}
++	if (strcmp(name, "com.apple.kext.CoreTrust") == 0) {
++		return 4;
++	}
++	if (strcmp(name, "com.apple.security.AppleImage4") == 0) {
++		return 5;
++	}
++	if (strcmp(name, "com.apple.security.Image4") == 0) {
++		return 6;
++	}
++	if (strcmp(name, "com.apple.security.quarantine") == 0) {
++		return 7;
++	}
++	if (strcmp(name, "com.apple.security.sandbox") == 0) {
++		return 8;
++	}
++	if (strcmp(name, "com.apple.iokit.CoreAnalyticsFamily") == 0) {
++		return 9;
++	}
++	if (strcmp(name, "com.apple.kec.corecrypto") == 0) {
++		return 10;
++	}
++	if (strcmp(name, "com.apple.iokit.IOCryptoAcceleratorFamily") == 0) {
++		return 11;
++	}
++	if (strcmp(name, "com.apple.kpi.bsd") == 0) {
++		return 12;
++	}
++	if (strcmp(name, "com.apple.kpi.iokit") == 0) {
++		return 13;
++	}
++	if (strcmp(name, "com.apple.kpi.libkern") == 0) {
++		return 14;
++	}
++	if (strcmp(name, "com.apple.kpi.mach") == 0) {
++		return 15;
++	}
++	if (strcmp(name, "com.apple.kpi.private") == 0) {
++		return 16;
++	}
++	if (strcmp(name, "com.apple.kpi.unsupported") == 0) {
++		return 17;
++	}
++	if (strcmp(name, "com.apple.kpi.dsep") == 0) {
++		return 18;
++	}
++	return 0;
++}
++
++static void
++lapis_load_record(uint32_t step, uint32_t module, uint32_t value)
++{
++	uint32_t seq = ++lapis_load_seq;
++	volatile uint64_t *slot = &lapis_load_events[(seq - 1) % 32];
++	*slot = ((uint64_t)seq << 48) | ((uint64_t)step << 40) |
++	    ((uint64_t)module << 32) | value;
++	__asm__ volatile ("dc cvac, %0\n\tdsb sy" : : "r" (slot) : "memory");
++}
++
++/* KEXT step 6 brackets the synchronous load, extension 2 is AMFI. */
++#define LAPIS_LOAD(step, name, value) do { \
++	if ((lapis_kext_stage & 0xffffff0000ff0000ULL) == 0x4b58060000020000ULL) { \
++		lapis_load_record(step, lapis_load_id(name), value); \
++	} \
++} while (0)
++#else
++#define LAPIS_LOAD(step, name, value) ((void)0)
++#endif
++
+ /*********************************************************************
+ *********************************************************************/
+ /* static */
+@@ -6083,17 +6173,20 @@
+ 	OSReturn   result         = kOSReturnError;
+ 	OSSharedPtr<OSString> kextIdentifier;
+ 
++	LAPIS_LOAD(1, kextIdentifierCString, 0);
+ 	kextIdentifier = OSString::withCString(kextIdentifierCString);
+ 	if (!kextIdentifier) {
+ 		result = kOSKextReturnNoMemory;
+ 		goto finish;
+ 	}
++	LAPIS_LOAD(2, kextIdentifierCString, 0);
+ 	result = OSKext::loadKextWithIdentifier(kextIdentifier.get(),
+ 	    NULL /* kextRef */,
+ 	    allowDeferFlag, delayAutounloadFlag,
+ 	    startOpt, startMatchingOpt, personalityNames);
+ 
+ finish:
++	LAPIS_LOAD(3, kextIdentifierCString, result);
+ 	return result;
+ }
+ 
+@@ -6145,6 +6238,7 @@
+ 		*kextRef = NULL;
+ 	}
+ 
++	LAPIS_LOAD(4, kextIdentifier ? kextIdentifier->getCStringNoCopy() : NULL, 0);
+ 	IORecursiveLockLock(sKextLock);
+ 
+ 	if (!kextIdentifier) {
+@@ -6152,8 +6246,10 @@
+ 		goto finish;
+ 	}
+ 
++	LAPIS_LOAD(5, kextIdentifier ? kextIdentifier->getCStringNoCopy() : NULL, 0);
+ 	OSKext::recordIdentifierRequest(kextIdentifier);
+ 
++	LAPIS_LOAD(6, kextIdentifier ? kextIdentifier->getCStringNoCopy() : NULL, 0);
+ 	theKext = OSDynamicCast(OSKext, sKextsByID->getObject(kextIdentifier));
+ 	if (!theKext) {
+ 		if (!allowDeferFlag) {
+@@ -6220,6 +6316,7 @@
+ 		goto finish;
+ 	}
+ 
++	LAPIS_LOAD(7, theKext->getIdentifierCString(), 0);
+ 	result = theKext->load(startOpt, startMatchingOpt, personalityNames);
+ 
+ 	if (result != kOSReturnSuccess) {
+@@ -6252,6 +6349,7 @@
+ 		theKext->retain();
+ 	}
+ 
++	LAPIS_LOAD(8, kextIdentifier ? kextIdentifier->getCStringNoCopy() : NULL, result);
+ 	IORecursiveLockUnlock(sKextLock);
+ 
+ 	return result;
+@@ -6530,6 +6628,7 @@
+ 	Boolean              alreadyLoaded                = false;
+ 	OSKext             * lastLoadedKext               = NULL;        // do not release
+ 
++	LAPIS_LOAD(10, getIdentifierCString(), 0);
+ 	if (isInExcludeList()) {
+ 		OSKextLog(this,
+ 		    kOSKextLogErrorLevel | kOSKextLogGeneralFlag |
+@@ -6551,6 +6650,7 @@
+ 		goto finish;
+ 	}
+ 
++	LAPIS_LOAD(11, getIdentifierCString(), 0);
+ 	if (isLoaded()) {
+ 		alreadyLoaded = true;
+ 		result = kOSReturnSuccess;
+@@ -6703,6 +6803,7 @@
+ 	 * resolveDependencies will just return if there's no work to do, so it's
+ 	 * safe to call it more than once.
+ 	 */
++	LAPIS_LOAD(12, getIdentifierCString(), 0);
+ 	if (!resolveDependencies()) {
+ 		// xxx - check resolveDependencies() for log msg
+ 		OSKextLog(this,
+@@ -6728,6 +6829,7 @@
+ 
+ 	/* Load the dependencies, recursively.
+ 	 */
++	LAPIS_LOAD(13, getIdentifierCString(), 0);
+ 	count = getNumDependencies();
+ 	for (i = 0; i < count; i++) {
+ 		OSKext * dependency = OSDynamicCast(OSKext,
+@@ -6745,9 +6847,11 @@
+ 		/* Dependencies must be started accorting to the opt,
+ 		 * but not given the personality names of the main kext.
+ 		 */
++		LAPIS_LOAD(14, dependency->getIdentifierCString(), i);
+ 		result = dependency->load(dependenciesStartOpt,
+ 		    dependenciesStartMatchingOpt,
+ 		    /* personalityNames */ NULL);
++		LAPIS_LOAD(15, dependency->getIdentifierCString(), result);
+ 		if (result != KERN_SUCCESS) {
+ 			OSKextLog(this,
+ 			    kOSKextLogErrorLevel |
+@@ -6764,17 +6868,21 @@
+ 		}
+ 	}
+ 
++	LAPIS_LOAD(16, getIdentifierCString(), 0);
+ 	result = loadExecutable();
+ 	if (result != KERN_SUCCESS) {
+ 		goto finish;
+ 	}
+ 
++	LAPIS_LOAD(17, getIdentifierCString(), 0);
+ 	pendingPgoHead.next = &pendingPgoHead;
+ 	pendingPgoHead.prev = &pendingPgoHead;
+ 
+ 	// The kernel PRNG is not initialized when the first kext is
+ 	// loaded, so use early random
++	LAPIS_LOAD(18, getIdentifierCString(), 0);
+ 	uuid_generate_early_random(instance_uuid);
++	LAPIS_LOAD(19, getIdentifierCString(), 0);
+ 	account = IOMallocType(OSKextAccount);
+ 
+ 	account->loadTag = kmod_info->id;
+@@ -6797,6 +6905,7 @@
+ 		gIOSurfaceTag = account->site.tag;
+ 	}
+ 
++	LAPIS_LOAD(20, getIdentifierCString(), 0);
+ 	flags.loaded = true;
+ 
+ 	/* Add the kext to the list of loaded kexts and update the kmod_info
+@@ -6816,6 +6925,7 @@
+ 		kmod_info->next = lastLoadedKext->kmod_info;
+ 	}
+ 
++	LAPIS_LOAD(21, getIdentifierCString(), 0);
+ 	notifyKextLoadObservers(this, kmod_info);
+ 
+ 	/* Make the global kmod list point at the just-loaded kext. Note that the
+@@ -6831,13 +6941,17 @@
+ 
+ 	/* Save the list of loaded kexts in case we panic.
+ 	 */
++	LAPIS_LOAD(22, getIdentifierCString(), 0);
+ 	OSKext::saveLoadedKextPanicList();
+ 
+ 	if (isExecutable()) {
++		LAPIS_LOAD(23, getIdentifierCString(), 0);
+ 		OSKext::updateLoadedKextSummaries();
++		LAPIS_LOAD(24, getIdentifierCString(), 0);
+ 		savePanicString(/* isLoading */ true);
+ 
+ #if CONFIG_DTRACE
++		LAPIS_LOAD(25, getIdentifierCString(), 0);
+ 		registerWithDTrace();
+ #else
+ 		jettisonLinkeditSegment();
+@@ -6848,6 +6962,7 @@
+ 		 * of the last data section but before the end of the data segment
+ 		 * then free it in the same manner the LinkeditSegment is freed
+ 		 */
++		LAPIS_LOAD(26, getIdentifierCString(), 0);
+ 		jettisonDATASegmentPadding();
+ #endif
+ 	}
+@@ -6855,7 +6970,9 @@
+ loaded:
+ 	if (isExecutable() && !flags.started) {
+ 		if (startOpt == kOSKextExcludeNone) {
++			LAPIS_LOAD(27, getIdentifierCString(), 0);
+ 			result = start();
++			LAPIS_LOAD(28, getIdentifierCString(), result);
+ 			if (result != kOSReturnSuccess) {
+ 				OSKextLog(this,
+ 				    kOSKextLogErrorLevel | kOSKextLogLoadFlag,
+@@ -6872,6 +6989,7 @@
+ 	 * personalities within the load function.
+ 	 */
+ 	if (result == kOSReturnSuccess && startMatchingOpt == kOSKextExcludeNone) {
++		LAPIS_LOAD(29, getIdentifierCString(), 0);
+ 		result = sendPersonalitiesToCatalog(true, personalityNames);
+ 	}
+ 
+@@ -6890,9 +7008,11 @@
+ 		    "Kext %s loaded.",
+ 		    getIdentifierCString());
+ 
++		LAPIS_LOAD(30, getIdentifierCString(), 0);
+ 		queueKextNotification(kKextRequestPredicateLoadNotification,
+ 		    OSDynamicCast(OSString, bundleID.get()), getDextUniqueID());
+ 	}
++	LAPIS_LOAD(31, getIdentifierCString(), result);
+ 	return result;
+ }
+ 
+@@ -7235,6 +7355,7 @@
+ 
+ 	/* We need the version string for a variety of bits below.
+ 	 */
++	LAPIS_LOAD(32, getIdentifierCString(), 0);
+ 	versString = OSDynamicCast(OSString,
+ 	    getPropertyForHostArch(kCFBundleVersionKey));
+ 	if (!versString) {
+@@ -7483,6 +7604,7 @@
+ 		interfaceUUID = copyUUID();
+ 	}
+ 
++	LAPIS_LOAD(33, getIdentifierCString(), sNextLoadTag);
+ 	kmod_info->id = loadTag = sNextLoadTag++;
+ 	kmod_info->reference_count = 0;         // KMOD_DECL... sets it to -1 (invalid).
+ 
+@@ -7497,6 +7619,7 @@
+ 
+ 	/* Add the dependencies' kmod_info structs as kmod_references.
+ 	 */
++	LAPIS_LOAD(34, getIdentifierCString(), 0);
+ 	num_kmod_refs = getNumDependencies();
+ 	if (num_kmod_refs) {
+ 		kmod_info->reference_list = kalloc_type_tag(kmod_reference_t,
+@@ -7561,6 +7684,7 @@
+ 	/* VM protections and wiring for the Aux KC are done at collection loading time */
+ 	if (kc_type != KCKindAuxiliary || flags.resetSegmentsFromVnode) {
+ 		/* if prelinked and primary KC, VM protections are already set */
++		LAPIS_LOAD(35, getIdentifierCString(), 0);
+ 		result = setVMAttributes(!isPrelinked() || flags.resetSegmentsFromVnode, true);
+ 		if (result != KERN_SUCCESS) {
+ 			goto finish;
+@@ -7636,6 +7760,7 @@
+ 		}
+ 	}
+ 
++	LAPIS_LOAD(36, getIdentifierCString(), result);
+ 	return result;
+ }
+ 
+@@ -8431,6 +8556,7 @@
+ 	unsigned int                        i, count;
+ 	void                              * kmodStartData = NULL;
+ 
++	LAPIS_LOAD(40, getIdentifierCString(), 0);
+ 	if (isStarted() || isInterface() || isKernelComponent()) {
+ 		result = kOSReturnSuccess;
+ 		goto finish;
+@@ -8461,6 +8587,7 @@
+ 		goto finish;
+ 	}
+ 
++	LAPIS_LOAD(41, getIdentifierCString(), 0);
+ 	startfunc = kmod_info->start;
+ 
+ 	count = getNumDependencies();
+@@ -8476,6 +8603,7 @@
+ 		}
+ 		if (!dependency->isStarted()) {
+ 			if (startDependenciesFlag) {
++				LAPIS_LOAD(42, dependency->getIdentifierCString(), i);
+ 				OSReturn dependencyResult =
+ 				    dependency->start(startDependenciesFlag);
+ 				if (dependencyResult != KERN_SUCCESS) {
+@@ -8507,12 +8635,16 @@
+ 	    "Kext %s calling module start function.",
+ 	    getIdentifierCString());
+ 
++	LAPIS_LOAD(43, getIdentifierCString(), 0);
+ 	flags.starting = 1;
+ 
+ 	// Drop a log message so logd can grab the needed information to decode this kext
+ 	OSKextLogKextInfo(this, kmod_info->address, kmod_info->size, firehose_tracepoint_code_load);
++	LAPIS_LOAD(44, getIdentifierCString(), 0);
+ 	result = OSRuntimeInitializeCPP(this);
++	LAPIS_LOAD(45, getIdentifierCString(), result);
+ 	if (result == KERN_SUCCESS) {
++		LAPIS_LOAD(46, getIdentifierCString(), 0);
+ #if defined(XNU_SOURCE_CORECRYPTO14)
+ 		if (kmod_info == source_corecrypto14_original()) {
+ 			/* The kernel already started the original corecrypto; share that one result. */
+@@ -8527,8 +8659,10 @@
+ 	 * and constructors ready and before MAC policy lockdown. Original component code runs; no
+ 	 * policy result is supplied.
+ 	 */
++	LAPIS_LOAD(47, getIdentifierCString(), result);
+ 	if (result == KERN_SUCCESS && getPropertyForHostArch("_NativePrelinkEarlySecurityInit") != NULL) {
+ #if CONFIG_MACF
++		LAPIS_LOAD(48, getIdentifierCString(), 0);
+ 		OSNumber *earlyInit = OSDynamicCast(OSNumber, getPropertyForHostArch("_NativePrelinkEarlySecurityInit"));
+ 		uintptr_t target = 0;
+ 		bool executable = false;
+@@ -8556,6 +8690,7 @@
+ 		 * so the call fails authentication. Branch to the checked address directly; the entry is a
+ 		 * BTI-c function and the clobbers are the AAPCS64 caller-saved set.
+ 		 */
++		LAPIS_LOAD(49, getIdentifierCString(), 0);
+ 		register uint64_t x0 __asm__("x0");
+ 		register uint64_t x16 __asm__("x16") = target;
+ 		__asm__ volatile ("blr x16"
+@@ -8565,6 +8700,7 @@
+ 		    "x17", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20",
+ 		    "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory");
+ 		result = (int)x0;
++		LAPIS_LOAD(50, getIdentifierCString(), result);
+ 		if (result != KERN_SUCCESS) {
+ 			OSKextLog(this, kOSKextLogErrorLevel | kOSKextLogLoadFlag,
+ 			    "Kext %s early security initializer failed: %d", getIdentifierCString(), result);
+@@ -8574,6 +8710,7 @@
+ #endif
+ 	}
+ 
++	LAPIS_LOAD(51, getIdentifierCString(), result);
+ 	flags.starting = 0;
+ 
+ 	/* On success overlap the setting of started/starting. On failure just
+@@ -8600,6 +8737,7 @@
+ 	}
+ 
+ finish:
++	LAPIS_LOAD(52, getIdentifierCString(), result);
+ 	return result;
+ }
+ 
+@@ -9605,6 +9743,7 @@
+ 	 * and a loaded kext should also have it set (as should all its
+ 	 * loaded dependencies).
+ 	 */
++	LAPIS_LOAD(37, getIdentifierCString(), 0);
+ 	if (flags.hasAllDependencies) {
+ 		result = true;
+ 		goto finish;
+@@ -9760,6 +9899,7 @@
+ 			goto finish;
+ 		}
+ 
++		LAPIS_LOAD(38, libraryKext->getIdentifierCString(), 0);
+ 		if (!libraryKext->resolveDependencies(loopStack)) {
+ 			goto finish;
+ 		}
+@@ -9974,6 +10114,7 @@
+ 		    getIdentifierCString());
+ 	}
+ 
++	LAPIS_LOAD(39, getIdentifierCString(), result);
+ 	return result;
+ }
+ 
