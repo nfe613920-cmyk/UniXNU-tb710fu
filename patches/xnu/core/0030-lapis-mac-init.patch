@@ -1,0 +1,150 @@
+Subject: [PATCH] TB520FU: record MAC initialization and security extension load progress in RAM
+
+--- a/security/mac_base.c
++++ b/security/mac_base.c
+@@ -358,6 +358,22 @@
+  */
+ void (*load_security_extensions_function)(void) = 0;
+ 
++/* TB520FU diagnostics: stage and numeric extension ID only. */
++#if defined(__arm64__)
++static volatile uint64_t lapis_mac_stage __attribute__((aligned(128), used));
++
++static inline __attribute__((always_inline)) void
++lapis_mac_record(uint32_t step, uint32_t detail)
++{
++	uint32_t data = (step << 24) | (detail & 0xffffffU);
++	uint16_t check = (uint16_t)~(data ^ (data >> 16));
++	lapis_mac_stage = 0x4d41000000000000ULL | ((uint64_t)data << 16) | check;
++	__asm__ volatile ("dc cvac, %0\n\tdsb sy" : : "r" (&lapis_mac_stage) : "memory");
++}
++#else
++#define lapis_mac_record(step, detail) ((void)0)
++#endif
++
+ /*
+  * Init after early Mach startup, but before BSD
+  */
+@@ -371,10 +387,14 @@
+ 	 * kernel startup.
+ 	 */
+ 
++	lapis_mac_record(1, 0);
+ 	if (load_security_extensions_function) {
++		lapis_mac_record(2, 0);
+ 		load_security_extensions_function();
++		lapis_mac_record(3, 0);
+ 	}
+ 	mac_late = 1;
++	lapis_mac_record(4, 0);
+ }
+ 
+ /*
+--- a/libsa/bootstrap.cpp
++++ b/libsa/bootstrap.cpp
+@@ -501,6 +501,52 @@
+ *********************************************************************/
+ #define COM_APPLE  "com.apple."
+ 
++/* TB520FU diagnostics: stage and numeric extension ID only. */
++#if defined(__arm64__)
++static volatile uint64_t lapis_kext_stage __attribute__((aligned(128), used));
++
++static inline __attribute__((always_inline)) void
++lapis_kext_record(uint32_t step, uint32_t detail)
++{
++	uint32_t data = (step << 24) | (detail & 0xffffffU);
++	uint16_t check = (uint16_t)~(data ^ (data >> 16));
++	lapis_kext_stage = 0x4b58000000000000ULL | ((uint64_t)data << 16) | check;
++	__asm__ volatile ("dc cvac, %0\n\tdsb sy" : : "r" (&lapis_kext_stage) : "memory");
++}
++#else
++#define lapis_kext_record(step, detail) ((void)0)
++#endif
++
++static uint32_t
++lapis_extension_id(const char *name)
++{
++	if (strcmp(name, "com.apple.AppleSystemPolicy") == 0) {
++		return 1;
++	}
++	if (strcmp(name, "com.apple.driver.AppleMobileFileIntegrity") == 0) {
++		return 2;
++	}
++	if (strcmp(name, "com.apple.iokit.EndpointSecurity") == 0) {
++		return 3;
++	}
++	if (strcmp(name, "com.apple.kext.CoreTrust") == 0) {
++		return 4;
++	}
++	if (strcmp(name, "com.apple.security.AppleImage4") == 0) {
++		return 5;
++	}
++	if (strcmp(name, "com.apple.security.Image4") == 0) {
++		return 6;
++	}
++	if (strcmp(name, "com.apple.security.quarantine") == 0) {
++		return 7;
++	}
++	if (strcmp(name, "com.apple.security.sandbox") == 0) {
++		return 8;
++	}
++	return 0;
++}
++
+ void
+ KLDBootstrap::loadSecurityExtensions(void)
+ {
+@@ -509,16 +555,20 @@
+ 	OSString             * bundleID       = NULL;// don't release
+ 	OSKext               * theKext        = NULL;// don't release
+ 
++	uint32_t ordinal = 0;
++	lapis_kext_record(1, 0);
+ 	OSKextLog(/* kext */ NULL,
+ 	    kOSKextLogStepLevel |
+ 	    kOSKextLogLoadFlag,
+ 	    "Loading security extensions.");
+ 
++	lapis_kext_record(2, 0);
+ 	extensionsDict = OSKext::copyKexts();
+ 	if (!extensionsDict) {
+ 		return;
+ 	}
+ 
++	lapis_kext_record(3, 0);
+ 	keyIterator = OSCollectionIterator::withCollection(extensionsDict.get());
+ 	if (!keyIterator) {
+ 		OSKextLog(/* kext */ NULL,
+@@ -528,6 +578,7 @@
+ 		goto finish;
+ 	}
+ 
++	lapis_kext_record(4, 0);
+ 	while ((bundleID = OSDynamicCast(OSString, keyIterator->getNextObject()))) {
+ 		const char * bundle_id = bundleID->getCStringNoCopy();
+ 
+@@ -544,15 +595,20 @@
+ 		}
+ 
+ 		if (kOSBooleanTrue == theKext->getPropertyForHostArch(kAppleSecurityExtensionKey)) {
++			uint32_t detail = (++ordinal << 8) | lapis_extension_id(bundle_id);
++			lapis_kext_record(5, detail);
+ 			OSKextLog(/* kext */ NULL,
+ 			    kOSKextLogStepLevel |
+ 			    kOSKextLogLoadFlag,
+ 			    "Loading security extension %s.", bundleID->getCStringNoCopy());
++			lapis_kext_record(6, detail);
+ 			OSKext::loadKextWithIdentifier(bundleID->getCStringNoCopy(),
+ 			    /* allowDefer */ false);
+-		}
+-	}
+-
++			lapis_kext_record(7, detail);
++		}
++	}
++
++	lapis_kext_record(8, ordinal << 8);
+ finish:
+ 	return;
+ }
