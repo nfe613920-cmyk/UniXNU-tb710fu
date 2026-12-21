@@ -86,17 +86,23 @@ python3 -B tools/check_lapis_identity.py "$deps" "$dest"
 python3 -B tools/check_lapis_boot_services.py "$dest"
 ```
 
-第二项检查验证打包内核的任务策略、服务程序的签名页和信任缓存偏移，并在主机上运行本次 XNU 的任务选择函数和 ArmDTPlatform 时钟代码。内核构建使用 UTC。没有可用 RTC 或 RTC 落后时以构建时间为下限，更晚的 RTC 读数优先。保留本次构建树和未剥离内核供检查使用。
+第二项检查核对打包内核的二进制任务策略，运行本次构建的策略写入循环和 ArmDTPlatform 时钟代码。内核构建使用 UTC。没有可用 RTC 或 RTC 落后时以构建时间为下限，更晚的 RTC 读数优先。保留本次构建树和未剥离内核供检查使用。
 
-### 账户服务和 watchdogd
+### 软件钥匙串
 
-从固定版本 UniXNU 的 `scripts/absent-service/absentd.c` 交叉编译 `lapis-absentd`。启动时 `gpu-addon=1` 会将它安装到 Data 的 `/private/var/ngpu/bin/lapis-absentd`，权限为 0755。该文件在临时启动结束后仍保留。旧镜像默认查找另一个文件名 `unixnu-absentd`。
+主机需有 C++17、OpenSSL 开发库、ASan 和 UBSan。使用包含 OnePlus 提交 `190aa67` 的本地 Git 仓库，运行其 platform-keystore 测试。测试使用本地驱动，selector 43 按 UniXNU 的 macOS 默认行为检查，其他选择器沿用原预期。
 
-`exec-stand-in` 指向上述独立路径。沿用 UniXNU 默认的 `mobileactivationd` 和 `cryptexd` 列表，监听程序读取原任务的 MachServices 并关闭收到的 XPC 连接，向调用方返回服务不可用。它不提供 Apple 硬件身份或激活凭据。
+```bash
+python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream/onepluspad-2pro-macos"
+```
 
-`disable-watchdogd=1` 保留启动前的 launchd 禁用项和关键进程退出保护。若系统仍启动 `/usr/libexec/watchdogd`，补丁 0058 仅在替代程序存在时使用它。未提供替代程序时，原 watchdogd 仍可启动。
+### launchd 服务策略
 
-实机验收时分别检查三个任务的启动次数、进程路径、退出信号以及客户端等待时间。账户登录和 APNs 需独立验收。
+本机发布配置使用 `disable-watchdogd=1` 和 `deny-exec=none`。挂载 Data 后、执行 launchd 前，启动钩子按系统标签写入二进制 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。这会覆盖该文件已有的系统级设置，临时启动也会写入。指定额外的 `disable-jobs` 时沿用可扩展的 XML 格式。
+
+`com.apple.watchdogd`、`com.apple.mobileactivationd` 和 `com.apple.security.cryptexd` 由 launchd 处理。保留补丁 0015 的 watchdogd 关键进程退出保护。候选镜像不打包或启动 `lapis-absentd`，也不删除旧版已安装在 Data 上的文件。
+
+实机核对需分别记录启动时的导入、禁用、启动和移除事件及各任务的运行次数。将 `launchctl print-disabled system` 与 `launchctl print system/com.apple.watchdogd` 对照。任务缺席本身不能证明策略生效。
 
 ## 扬声器 HAL 与信任缓存
 
@@ -104,7 +110,7 @@ python3 -B tools/check_lapis_boot_services.py "$dest"
 
 - `audio/Tb710fuAudio.driver/` 是签名后的 arm64e 插件。保留整个目录，包括 Info.plist 和 CodeResources。
 - `audio/trust.json` 记录本次 HAL 的 CDHash。
-- `images/tc-audio.bin` 写入 FAT 的 `EFI/UniXNU/Payloads/kernel.macho.trustcache`。本分支替换 GPU 和 HAL 条目，增加一条监听程序的 CDHash。owner 模块排序后共有四项，后续模块整体后移 24 字节，内容保持原样。
+- `images/tc-audio.bin` 写入 FAT 的 `EFI/UniXNU/Payloads/kernel.macho.trustcache`。本分支替换 GPU 和 HAL 条目，owner 模块排序后共有三项，后续模块保持原样。
 
 HAL 独立安装在 Data 卷的 `/Library/Audio/Plug-Ins/HAL/Tb710fuAudio.driver`。仅临时启动不会替换 HAL。安装前备份原目录，配套使用同次构建的镜像和插件。回到仅信任旧 HAL 的镜像前恢复原插件。
 

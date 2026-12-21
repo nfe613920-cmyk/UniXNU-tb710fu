@@ -10,13 +10,17 @@
 
 同轮系统设置于 19:28:11 返回 `-20970`，App Store 于 19:29:32 报告一次 [NSURLErrorServerCertificateUntrusted（-1202）](https://developer.apple.com/library/archive/technotes/tn2232/_index.html)，19:29:58 登录返回 `-20970`。证书错误缺少目标主机和信任评估详情，无法归因到登录请求。
 
-关闭 Clash 后，原 Wi-Fi 和独立蜂窝热点下系统设置与 App Store 四次登录都在 SRP 阶段返回 `-20970`，未复现 `-1202`。两种网络下四个抽样域名的 TLS 校验均通过。BAA 失败链包含 MobileActivation `-1`、NSOSStatus `-26275` 和 CryptoTokenKit `-3`（TKErrorCodeCorruptedData）。日志没有标明解码对象，无法确定是否来自软件钥匙串，也未证实 BAA 失败导致 SRP 拒绝。
+关闭 Clash 后，原 Wi-Fi 和独立蜂窝热点下系统设置与 App Store 四次登录都在 SRP 阶段返回 `-20970`，未复现 `-1202`。两种网络下四个抽样域名的 TLS 校验均通过。BAA 失败链包含 MobileActivation `-1`、NSOSStatus `-26275` 和 CryptoTokenKit `-3`（TKErrorCodeCorruptedData）。
 
-本地软件钥匙串通过 OnePlus [190aa67](https://github.com/yzddmr6/onepluspad-2pro-macos/tree/190aa67ffd3069f0e4b33e0123f2e9b8c246e615/drivers/common/platform/tests) 的主机测试。UniXNU AppleKeyStoreState [a3d0e0e](https://github.com/UniXNU/AppleKeyStoreState/commit/a3d0e0ef131bde0d6a4cbfa6f7db74e36ba6e484) 涉及 FileVault 选择器 74、76 和 84 的 DER 封装。本机通过 `writeFvBlobOut` 封装对应的令牌和验证器。主机测试不能覆盖系统 CryptoTokenKit 与硬件身份交互。
+`83987d4` 两处登录均在 `SecKeyCreateRandomKey_ios` 创建引用密钥时记录 `AKSError=-536870212`（`0xe00002bc`）。该值匹配本地未实现选择器的通用错误，但日志没有给出 selector 编号。未证实 BAA 失败导致 SRP 拒绝。
+
+[UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 在 macOS 默认关闭软件引用密钥，启用后的实现也只支持对称密钥。本分支对 selector 43 返回 `0xe00002c7`，没有提供硬件密钥。移植后的 OnePlus 主机测试覆盖此返回值、钥匙串和 FileVault 操作。CryptoTokenKit 的实际错误映射及登录结果待实机验证。
 
 ## launchd 服务重启
 
-`bb718fb` 实机上 `mobileactivationd` 和 `watchdogd` 在运行域标记为 disabled 后仍各启动 49 次，最后均收到 SIGTRAP。`mobileactivationd` 有 force-enabled 属性。[OnePlus 的任务说明](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/190aa67ffd3069f0e4b33e0123f2e9b8c246e615/image/disabled-jobs) 将其崩溃关联到出厂硬件身份校验。当前候选的监听程序只提供服务不可用响应。进程能否稳定驻留、解码错误是否消失及账户能否登录均待实机验证。
+`bb718fb` 的 `mobileactivationd` 和 `watchdogd` 标记为 disabled 后仍各启动 49 次，最后均收到 SIGTRAP。`83987d4` 的 `lapis-absentd` 文件签名通过，但系统任务的启动约束拒绝运行该程序，launchd 随后移除了 mobileactivationd 和 cryptexd。当前候选保留系统启动约束，使用任务禁用策略。`mobileactivationd` 曾出现 force-enabled 属性，仍有再次拉起的风险。
+
+`83987d4` 的四次采样均未找到 watchdogd，运行域及落盘禁用列表也没有它。26C5035r 的原始任务设置了 `KeepAlive.SuccessfulExit=false`，含 IOWatchdog 匹配事件和 Mach 服务。XNU 补丁 0015 只改变进程退出后的 panic 判定，不负责停止或卸载任务。现有日志没有 watchdogd 导入、退出或移除记录，无法区分启动时跳过与后续移除。UniXNU 的 launchd 和 watchdogd 主机模拟固定了其他版本的二进制，不能用于本构建归因。
 
 ## NVRAM 持久化范围
 
