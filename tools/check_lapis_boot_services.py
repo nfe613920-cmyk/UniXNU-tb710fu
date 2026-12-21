@@ -64,8 +64,8 @@ def check_runtime_job(kernel, labels):
     mock = r"""
 mockctl() {
     case $1 in
-    print-disabled) [ "$disabled" = yes ] && echo "\"$label\" => disabled"; return 0 ;;
-    disable) echo "disable $2"; [ "$refused" = yes ] && return 1; disabled=yes ;;
+    print-disabled) [ "$mock_disabled" = yes ] && echo "\"$service\" => disabled"; return 0 ;;
+    disable) echo "disable $2"; [ "$refused" = yes ] && return 1; mock_disabled=yes ;;
     print) echo "$state"; [ "$state" != "Could not find service" ] ;;
     *) echo "unexpected $1"; return 1 ;;
     esac
@@ -80,7 +80,7 @@ mockctl() {
             ('Could not find service', 'no', 'no', 'absent', 0),
             ('Could not find service', 'no', 'yes', 'absent', 1),
             ('Operation not permitted', 'yes', 'no', 'unknown', 1)):
-        env = dict(state=state, disabled=disabled, refused=refused)
+        env = dict(service=labels[0], state=state, mock_disabled=disabled, refused=refused)
         proc = subprocess.run(['/bin/sh', '-c', mock + script, args[3], labels[0]],
                               text=True, stdout=subprocess.PIPE, env=env)
         assert proc.returncode == rc and 'unexpected' not in proc.stdout, proc.stdout
