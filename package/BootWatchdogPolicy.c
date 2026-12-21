@@ -28,6 +28,7 @@
  * thread_get_block_hint() hands one back as a uint32_t. Including it directly is
  * what lets the wait column be spelled out instead of printed as a raw number. */
 #include <kern/block_hint.h>
+#include "lapis-boot-jobs.h"
 
 /* vnode_if.h keeps this behind XNU_KERNEL_PRIVATE, which MakeInc.def defines
  * for the kernel build. A second identical prototype costs nothing and keeps
@@ -1198,6 +1199,10 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
     strlcat(policy, policy_head, sizeof(policy));
     if (enabled) {
         strlcat(policy, policy_watchdogd, sizeof(policy));
+        const char *job = "/Library/LaunchDaemons/org.unixnu.lapis.boot-jobs.plist";
+        if (boot_policy_write(p, scratch, job, lapis_boot_jobs, sizeof(lapis_boot_jobs) - 1) != 0) {
+            printf("TB710FU boot-policy: cannot install %s\n", job);
+        }
     }
     int error = 0;
     for (const char *c = jobs; *c;) {
