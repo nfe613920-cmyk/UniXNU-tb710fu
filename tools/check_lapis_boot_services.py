@@ -63,7 +63,11 @@ def check_policy(build, board, kernel):
                               'com.apple.CSCSupportd', 'com.apple.mdmclient.daemon.runatboot'), True)
     assert plistlib.dumps(expected, fmt=plistlib.FMT_BINARY) in kernel
     assert b'org.unixnu.lapis.boot-jobs' not in kernel
-    assert b'/usr/libexec/watchdogd\0' not in kernel
+    # Other prelinked components have their own system executable lists.
+    obj, = board.glob('.work/UniXNU/out/*/*/*/tree/build/xnu/ios-obj/*/bsd/DEVELOPMENT/kern_exec.o')
+    dispatch = obj.read_bytes()
+    assert b'exec-stand-in\0' in dispatch
+    assert b'/usr/libexec/watchdogd' not in dispatch
     assert b'watchdogd critical exit suppressed' in kernel
     check_writer(build, board, expected)
     print('PASS: binary launchd policy, no service substitution, watchdog exit guard')
