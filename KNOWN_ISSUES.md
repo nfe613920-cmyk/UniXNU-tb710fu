@@ -8,11 +8,15 @@
 
 本机 AppleKeyStore 的权限表与 OnePlus 的 `KeyStoreStandIn` 一致，预链接内核包含 FairPlayIOKit 和 AppleCredentialManager。`c533631` 实机确认启动日历以 UTC 构建时间为下限，网络校时和 APNs 重连均早于登录失败。离线时旧镜像的初始时间仍会落后。
 
-同轮系统设置于 19:28:11 返回 `-20970`，App Store 于 19:29:32 报告一次 [NSURLErrorServerCertificateUntrusted（-1202）](https://developer.apple.com/library/archive/technotes/tn2232/_index.html)，19:29:58 登录返回 `-20970`。证书错误缺少目标主机和信任评估详情，无法归因到登录请求。历史 APNs 连接与构建主机的 Apple 域名解析均出现基准测试地址段。独立网络对照时应分别记录失败请求的主机名、证书信任结果和登录错误时间，不保留请求参数或账户凭据。
+同轮系统设置于 19:28:11 返回 `-20970`，App Store 于 19:29:32 报告一次 [NSURLErrorServerCertificateUntrusted（-1202）](https://developer.apple.com/library/archive/technotes/tn2232/_index.html)，19:29:58 登录返回 `-20970`。证书错误缺少目标主机和信任评估详情，无法归因到登录请求。
+
+关闭 Clash 后，原 Wi-Fi 和独立蜂窝热点下系统设置与 App Store 四次登录都在 SRP 阶段返回 `-20970`，未复现 `-1202`。两种网络下四个抽样域名的 TLS 校验均通过。BAA 失败链包含 MobileActivation `-1`、NSOSStatus `-26275` 和 CryptoTokenKit `-3`（TKErrorCodeCorruptedData）。日志没有标明解码对象，无法确定是否来自软件钥匙串，也未证实 BAA 失败导致 SRP 拒绝。
+
+本地软件钥匙串通过 OnePlus [190aa67](https://github.com/yzddmr6/onepluspad-2pro-macos/tree/190aa67ffd3069f0e4b33e0123f2e9b8c246e615/drivers/common/platform/tests) 的主机测试。UniXNU AppleKeyStoreState [a3d0e0e](https://github.com/UniXNU/AppleKeyStoreState/commit/a3d0e0ef131bde0d6a4cbfa6f7db74e36ba6e484) 涉及 FileVault 选择器 74、76 和 84 的 DER 封装。本机通过 `writeFvBlobOut` 封装对应的令牌和验证器。主机测试不能覆盖系统 CryptoTokenKit 与硬件身份交互。
 
 ## launchd 服务重启
 
-`c533631` 实机上 `mobileactivationd` 标有 `force-enabled`，启动 21 次，退出码 78。`watchdogd` 启动 12 次，收到 SIGTRAP。运行域的禁用列表仅保留 CSCSupportd 和 mdmclient.daemon.runatboot，`lskdd` 也已加载。一次性任务对两个目标服务的实际卸载效果仍待实机验证，尤其要确认系统是否接受对强制启用任务的操作。
+`bb718fb` 实机上 `mobileactivationd` 和 `watchdogd` 在运行域标记为 disabled 后仍各启动 49 次，最后均收到 SIGTRAP。`mobileactivationd` 有 force-enabled 属性。[OnePlus 的任务说明](https://github.com/yzddmr6/onepluspad-2pro-macos/blob/190aa67ffd3069f0e4b33e0123f2e9b8c246e615/image/disabled-jobs) 将其崩溃关联到出厂硬件身份校验。当前候选的监听程序只提供服务不可用响应。进程能否稳定驻留、解码错误是否消失及账户能否登录均待实机验证。
 
 ## NVRAM 持久化范围
 
