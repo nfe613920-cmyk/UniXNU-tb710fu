@@ -28,5 +28,6 @@ patches/release01/uefi-sec.patch -text
 patches/ufs/0016-tb710fu-stream-prdt.patch whitespace=-blank-at-eol
 patches/xnu/core/0056-locationd-state.patch whitespace=-blank-at-eol,-space-before-tab
 patches/xnu/core/0057-macos-dev-overhead.patch whitespace=-blank-at-eol,-space-before-tab
+patches/xnu/core/0058-lapis-watchdog-service.patch whitespace=-blank-at-eol,-space-before-tab
 patches/native-metal/0029-iosurface-empty-geom-recovery.patch whitespace=-blank-at-eol
 patches/native-metal/lapis-*.patch whitespace=-blank-at-eol
