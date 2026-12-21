@@ -61,6 +61,30 @@ JOBS=12 ./release/release01/build.sh "$deps"
 - `.work/lapis/release01/` 下的 `base-payload.fat`、`lapis_8g9.adt`、`power-wifi.addon`、`tc-audio.bin`、`data192.dbr`。基础信任缓存匹配 RELEASE04 的 HAL。
 - 发布项目根目录 `device-dump/boot-chain/` 下的原厂 `boot_b.img`、`vendor_boot_b.img` 和 `pineapplep-v2.dtb`。
 
+## lapis 设备身份
+
+RELEASE04 之后的身份分支从发布项目根目录读取 `identity/lapis/IDENTITY.BIN`。同一台平板的所有构建和新检出共用这份 64 字节 DRID v2 记录。备份时连同原始 `lapis_8g9.adt` 一起保存。记录丢失时从备份恢复。镜像含本机标识，只用于对应设备。
+
+仅首次为新安装初始化时执行以下命令。先将 `deps` 设为发布项目根目录，将 `LAPIS_WIFI_MAC` 设为该设备 Wi-Fi 接口的 12 位十六进制地址（无冒号）。工具保留 ADT 原有的 ECID，随机生成本次安装使用的序列号和 MLB。已有记录时拒绝覆盖。
+
+```bash
+(
+    umask 077
+    mkdir -p "$deps/identity/lapis"
+    python3 -B tools/lapis_adt_identity.py \
+        "$deps/work/UniXNU-tb520fu/.work/lapis/release01/lapis_8g9.adt" \
+        "$deps/identity/lapis/IDENTITY.BIN" init "$LAPIS_WIFI_MAC"
+)
+```
+
+常规构建从只读输入生成独立的 `images/lapis_8g9.adt`。根节点提供序列号和 MLB，`/chosen` 提供 Wi-Fi 地址和 64 KiB V3 NVRAM。ROM 使用同一 Wi-Fi 地址。两个启动入口共用该 ADT。
+
+构建后将 `dest` 设为本次输出目录，执行以下命令核对两张镜像中的 FAT、重新生成的 ADT 及按 GUID 读回的 MLB 和 ROM。
+
+```bash
+python3 -B tools/check_lapis_identity.py "$deps" "$dest"
+```
+
 ## 扬声器 HAL 与信任缓存
 
 复现清理版实测镜像使用 `3a1568c`，上一版音频实测提交为 `27377cb`。Linux 构建复用 NativeMetal 的 SDK、ld64 和 rcodesign，输出目录下有三份配套文件。

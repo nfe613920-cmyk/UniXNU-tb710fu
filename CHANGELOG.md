@@ -1,5 +1,10 @@
 # TB520FU 变更记录
 
+## RELEASE04 之后 · 设备身份
+
+- 移植 [747d59d](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/747d59d6a01542fa80371e0482455a824db1b3c6) 的 DRID v2 记录和设备树属性。保留原有 ECID 和 Wi-Fi 地址，由主机在打包时应用同一份安装记录。
+- 同步 [73212fd](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/73212fdacfc36c8b434a8048c50b9e73acb45694) 和 [aa4896e](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/aa4896eb57240184a5bbc6d1cbee0f206773c2e0) 的 V3 NVRAM 生成器、写入器及独立读取测试，保留 MLB 和 ROM 的变量 GUID。
+
 ## RELEASE04 之后 · 音频清理
 
 - 去除扬声器启动及缓冲耗尽后的 240 帧淡入，保留静音、音量增益和静音预填充。

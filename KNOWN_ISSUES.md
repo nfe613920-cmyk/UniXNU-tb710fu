@@ -1,5 +1,11 @@
 # TB520FU 已知问题与剩余限制
 
+## Apple 账户与 iCloud
+
+音频清理版的 Wi-Fi LinkQuality 为 100，`apsd` 报告 `invalid machine serial number: unknown`，未能获取推送客户端证书。身份候选镜像的跨重启读回、APNs 连接、账户登录及 iCloud 同步仍需实机验证。另有 `mobileactivationd` 退出码 78 和 `secd` 的 XPC 4099 错误，尚未确定与登录的关系。
+
+V3 NVRAM 每次启动从镜像载入。跨构建保留的是安装记录中的设备身份，运行时对其他 NVRAM 变量的修改不会写回镜像。
+
 ## 扬声器状态持久化
 
 `27377cb` 的 HAL 已通过临时启动的音量、静音恢复和播放验证。旧 HAL 的内存音量不会迁移。首次安装后若没有有效记录，需解除静音并从低音量开始。
