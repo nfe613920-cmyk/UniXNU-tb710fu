@@ -66,6 +66,29 @@ static IOReturn callRefKey(IOUserClient *client, const std::vector<uint8_t> &req
     return rc;
 }
 
+static void testTokenClient(IOUserClient *token, IOUserClient *stateOnly) {
+    auto create = derDict({{"o", derUtf8("oc")}, {"bc", derInt(10)}, {"kt", derInt(0)}});
+    std::vector<uint8_t> blob;
+    assert(callRefKey(stateOnly, create, blob) == kIOReturnNotPermitted);
+    assert(callRefKey(token, create, blob) == kIOReturnSuccess && !blob.empty());
+
+    IOMemoryDescriptor input, output;
+    assert(create.size() <= sizeof(input.bytes));
+    memcpy(input.bytes, create.data(), create.size());
+    input.length = create.size();
+    uint64_t device = 0xfffffffdU;
+    IOExternalMethodArguments args{&device, 1, nullptr, 0, nullptr, 0, &output, 0,
+                                   nullptr, 0, &input, (uint32_t)input.length};
+    assert(token->externalMethod(43, &args) == kIOReturnSuccess);
+    assert(args.structureOutputDescriptorSize == blob.size());
+    assert(input.prepared == 1 && input.completed == 1);
+    assert(output.prepared == 1 && output.completed == 1);
+    output.length = 1;
+    assert(token->externalMethod(43, &args) == kIOReturnNoSpace);
+    auto asymmetric = derDict({{"o", derUtf8("oc")}, {"bc", derInt(10)}, {"kt", derInt(1)}});
+    assert(callRefKey(token, asymmetric, blob) == kIOReturnUnsupported);
+}
+
 static void testSelector43(IOUserClient *client) {
     using namespace unixnu::aks_refkey;
 

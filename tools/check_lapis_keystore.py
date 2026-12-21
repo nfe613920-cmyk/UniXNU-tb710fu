@@ -44,6 +44,13 @@ def check(repo):
         assert suite.count(marker) == 1
         suite = suite.replace(marker, """
     {
+        // macOS 26C5035r ctkd has access-keychain-keys, like secd.
+        MockTask ctkd{false, {"com.apple.keystore.access-keychain-keys",
+                              "com.apple.keystore.class.wku", "com.apple.keystore.sik.access"}};
+        IOUserClient *token = openAs(service, ctkd, 501);
+        testTokenClient(token, btState);
+        token->release();
+        gCurrentUid = 0;
         testSelector43(secd);
         int64_t gp = 0, systemGp = 0;
         assert(getGracePeriod(secd, 0, systemGp) == kIOReturnSuccess);
@@ -67,7 +74,7 @@ def check(repo):
                         '-Ihost', '-Itests', 'tests/keystore.cpp', '-lcrypto', '-o', 'keystore'],
                        cwd=work, check=True)
         subprocess.run(['./keystore'], cwd=work, check=True)
-    print('PASS: OnePlus platform-keystore, UniXNU selector 43 class 10 bag -3, ASan and UBSan')
+    print('PASS: OnePlus platform-keystore, UniXNU selector 43 class 10 bag -3, ctkd permissions, ASan and UBSan')
 
 
 if __name__ == '__main__':
