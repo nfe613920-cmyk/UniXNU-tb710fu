@@ -15,13 +15,59 @@ def check_policy(board, kernel):
     config = tomllib.loads((board / 'release/release01/unixnu.toml').read_text())
     args = next(e['args'] for e in config['entry'] if e['id'] == config['boot']['default']).split()
     assert 'disable-watchdogd=1' in args
+    assert [a for a in args if a.startswith('deny-exec=')] == ['deny-exec=/usr/libexec/cryptexd']
     assert not any(arg.startswith('disable-jobs=') for arg in args)
     start = kernel.index(b'<key>com.apple.watchdogd</key>')
     entries = kernel[start:kernel.index(b'\0', start)]
     jobs = plistlib.loads(b'<plist version="1.0"><dict>' + entries + b'</dict></plist>')
     assert jobs['com.apple.watchdogd'] and jobs['com.apple.mobileactivationd']
     assert not {'com.apple.apsd', 'com.apple.timed', 'com.apple.accountsd', 'com.apple.akd'} & jobs.keys()
-    print('PASS: packed launchd policy excludes mobileactivationd and watchdogd, preserves APNs and timed')
+    label = b'org.unixnu.lapis.boot-jobs'
+    start = kernel.rindex(b'<?xml', 0, kernel.index(b'<string>' + label + b'</string>'))
+    job = plistlib.loads(kernel[start:kernel.index(b'\0', start)])
+    assert job['RunAtLoad'] and job['ProgramArguments'][:2] == ['/bin/sh', '-c']
+    script = job['ProgramArguments'][2]
+    assert script == (board / 'package/lapis-boot-jobs.sh').read_text()
+    assert b'/Library/LaunchDaemons/' + label + b'.plist' in kernel
+    check_jobs(script)
+    print('PASS: packed launchd policy, job scope and post-import launchctl scenarios')
+
+
+def check_jobs(script):
+    # Exercise the packaged policy with recorded launchctl states.
+    mock = r"""
+launchctl() {
+    case "$1" in
+    print-disabled) echo "$disabled_list" ;;
+    print)
+        case "$2" in
+        system/com.apple.watchdogd) state=$watchdog ;;
+        system/com.apple.mobileactivationd) state=$activation ;;
+        *) exit 2 ;;
+        esac
+        [ -n "$state" ] || return 1
+        printf 'state = %s\n' "$state" ;;
+    *) echo "$1 $2" ;;
+    esac
+}
+"""
+    script = script.replace('/bin/launchctl', 'launchctl').replace('/bin/sleep', ':')
+    script = script.replace('/bin/rm ', ': ')
+    mobile = 'system/com.apple.mobileactivationd'
+    watchdog = 'system/com.apple.watchdogd'
+    both = '"com.apple.watchdogd" => disabled\n"com.apple.mobileactivationd" => disabled'
+    pending = 'spawn scheduled'
+    for overrides, a, w, expected in [
+        ('', pending + '\nproperties = force-enabled', pending,
+         ['disable ' + mobile, 'bootout ' + mobile, 'disable ' + watchdog, 'bootout ' + watchdog]),
+        (both, '', '', []),
+        (both, 'not running', 'running', ['bootout ' + mobile]),
+        (both, 'running', 'waiting\npid = 91', []),
+    ]:
+        result = subprocess.run(['/bin/sh', '-c', mock + script], text=True, check=True,
+                                env=dict(disabled_list=overrides, activation=a, watchdog=w),
+                                stdout=subprocess.PIPE)
+        assert result.stdout.splitlines() == expected, result.stdout
 
 
 def check_clock(build, board, kernel):
