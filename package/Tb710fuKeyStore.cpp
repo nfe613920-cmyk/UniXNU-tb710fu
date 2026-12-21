@@ -45,7 +45,7 @@ namespace erhai_aks {
 constexpr uint32_t kSelCreateBag = 2, kSelSaveBag = 3, kSelUnloadBag = 4, kSelSetSystem = 5, kSelLoadBag = 6;
 constexpr uint32_t kSelLockState = 7, kSelWrapKey = 10, kSelUnwrapKey = 11, kSelUnlockBag = 12, kSelLockBag = 13;
 constexpr uint32_t kSelGetSystem = 14, kSelDeviceState = 17, kSelBagUuid = 23, kSelExtendedDeviceState = 35;
-constexpr uint32_t kSelSetConfig = 30, kSelGetConfig = 31, kSelGeneration = 40, kSelCacheFlow = 160;
+constexpr uint32_t kSelSetConfig = 30, kSelGetConfig = 31, kSelGeneration = 40, kSelRefKey = 43, kSelCacheFlow = 160;
 constexpr uint32_t kSelLockDevice = 8, kSelUnlockDevice = 9, kSelChangeSecret = 15, kSelLockDeviceNow = 32;
 constexpr uint32_t kSelFvNewVek = 74, kSelFvVerify = 75, kSelFvNewKek = 76;
 constexpr uint32_t kSelFvRewrap = 77, kSelFvGetSize = 78, kSelFvSetProtection = 84, kSelFvGetBlobState = 85;
@@ -2381,6 +2381,9 @@ public:
         case 0: case 26: case 27: case 55: case 101: case 102:
             args->scalarOutputCount = 0;
             return kIOReturnSuccess;
+        case kSelRefKey:
+            // UniXNU macOS default: no reference-key provider on this board.
+            return kIOReturnUnsupported;
         case kSelLockDevice:
             return lockDevice(args, false);
         case kSelLockDeviceNow:
