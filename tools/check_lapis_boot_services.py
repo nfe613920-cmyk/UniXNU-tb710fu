@@ -65,25 +65,29 @@ def check_runtime_job(kernel, labels):
 mockctl() {
     case $1 in
     print-disabled) [ "$disabled" = yes ] && echo "\"$label\" => disabled"; return 0 ;;
-    disable) disabled=yes; echo "disable $2"; return 0 ;;
-    print) [ "$absent" = yes ] && return 1; echo "state = $state" ;;
-    bootout) echo "bootout $2"; [ "$refused" = yes ] && return 1; absent=yes; return 0 ;;
+    disable) echo "disable $2"; [ "$refused" = yes ] && return 1; disabled=yes ;;
+    print) echo "$state"; [ "$state" != "Could not find service" ] ;;
+    *) echo "unexpected $1"; return 1 ;;
     esac
 }
 """
-    for state, absent, disabled, refused, rc, unload in (
-            ('spawn scheduled', 'no', 'no', 'no', 0, True),
-            ('waiting', 'no', 'yes', 'yes', 1, True),
-            ('running', 'no', 'no', 'no', 1, False),
-            ('not running', 'yes', 'yes', 'no', 0, False)):
-        env = dict(state=state, absent=absent, disabled=disabled, refused=refused)
+    assert 'bootout' not in script
+    for state, disabled, refused, outcome, rc in (
+            ('state = spawn scheduled', 'no', 'no', 'loaded', 1),
+            ('state = running', 'yes', 'no', 'loaded', 1),
+            ('state = waiting; properties = force-enabled', 'yes', 'no', 'force-enabled', 1),
+            ('Could not find service', 'yes', 'no', 'absent', 0),
+            ('Could not find service', 'no', 'no', 'absent', 0),
+            ('Could not find service', 'no', 'yes', 'absent', 1),
+            ('Operation not permitted', 'yes', 'no', 'unknown', 1)):
+        env = dict(state=state, disabled=disabled, refused=refused)
         proc = subprocess.run(['/bin/sh', '-c', mock + script, args[3], labels[0]],
                               text=True, stdout=subprocess.PIPE, env=env)
-        assert proc.returncode == rc, proc.stdout
+        assert proc.returncode == rc and 'unexpected' not in proc.stdout, proc.stdout
         assert ('disable system/' + labels[0] in proc.stdout) == (disabled == 'no'), proc.stdout
-        assert ('bootout system/' + labels[0] in proc.stdout) == unload, proc.stdout
-        assert 'override=disabled job=' + ('loaded' if rc else 'absent') in proc.stdout, proc.stdout
-    print('PASS: packed launchd job, scheduled, refused, live and absent services')
+        override = 'missing' if refused == 'yes' else 'disabled'
+        assert f'override={override} job={outcome}' in proc.stdout, proc.stdout
+    print('PASS: persistent overrides, SIP-protected, forced, missing and inaccessible services')
 
 
 def check_policy(build, board, kernel):
