@@ -2,7 +2,7 @@
 
 ## RELEASE04 之后 · 账户服务与启动时间
 
-- 移植 OnePlus [eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 的 `mobileactivationd` 禁用项，复用本机启动前生成的 launchd 策略。
+- 移植 OnePlus [eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 的系统任务策略。launchd 导入后对 `mobileactivationd` 和 `watchdogd` 运行禁用与非运行任务卸载逻辑。将内核 `deny-exec` 列表收窄到 `cryptexd`，保留 watchdogd 关键进程退出保护。
 - 参考 [1df1fdd](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/1df1fdda33e2a5b105c80b7c909e2531a848895a) 的 UTC 构建时间下限，在 ArmDTPlatform 初始化日历时应用，消除东八区构建时间再减一天造成的 16 小时偏差。
 - 账户登录和 APNs 的实机结果见[已知问题](KNOWN_ISSUES.md#apple-账户与-icloud)。
 

@@ -6,9 +6,15 @@
 
 系统设置和 App Store 在提交凭据后都返回 `com.apple.AppleIDAuthSupport Code=2`，底层为 `AKAuthenticationServerError -20970`。此前的 `-7012` 出现在请求补全登录信息时。App Store 首页及搜索可用，iCloud 同步因账户未登录而未验证。AuthKit 记录 Anisette 成功、设备认证失败且该错误不阻断请求。服务端拒绝的具体原因尚未确定。
 
-本机 AppleKeyStore 的权限表与 OnePlus 的 `KeyStoreStandIn` 一致，预链接内核包含 FairPlayIOKit 和 AppleCredentialManager。上轮 `mobileactivationd` 反复退出（78），另有 `secd` XPC 4099。新镜像在 launchd 加载前禁用该任务，需实机确认不再重复拉起。原有 `lskdd` 禁用策略保持不变。
+本机 AppleKeyStore 的权限表与 OnePlus 的 `KeyStoreStandIn` 一致，预链接内核包含 FairPlayIOKit 和 AppleCredentialManager。`c533631` 实机确认启动日历以 UTC 构建时间为下限，网络校时和 APNs 重连均早于登录失败。离线时旧镜像的初始时间仍会落后。
 
-上轮启动日历比实际构建时间早 16 小时。网络校时和 APNs 重连均早于两次登录失败。新镜像的初始时间下限为内核构建时的 UTC；离线启动旧镜像时仍可能落后，偏差取决于镜像年龄。准确时间仍依赖校时服务。
+同轮系统设置于 19:28:11 返回 `-20970`，App Store 于 19:29:32 报告一次 [NSURLErrorServerCertificateUntrusted（-1202）](https://developer.apple.com/library/archive/technotes/tn2232/_index.html)，19:29:58 登录返回 `-20970`。证书错误缺少目标主机和信任评估详情，无法归因到登录请求。历史 APNs 连接与构建主机的 Apple 域名解析均出现基准测试地址段。独立网络对照时应分别记录失败请求的主机名、证书信任结果和登录错误时间，不保留请求参数或账户凭据。
+
+## launchd 服务重启
+
+`c533631` 实机上 `mobileactivationd` 标有 `force-enabled`，启动 21 次，退出码 78。`watchdogd` 启动 12 次，收到 SIGTRAP。运行域的禁用列表仅保留 CSCSupportd 和 mdmclient.daemon.runatboot，`lskdd` 也已加载。一次性任务对两个目标服务的实际卸载效果仍待实机验证，尤其要确认系统是否接受对强制启用任务的操作。
+
+## NVRAM 持久化范围
 
 V3 NVRAM 每次启动从镜像载入。跨构建保留的是安装记录中的设备身份，运行时对其他 NVRAM 变量的修改不会写回镜像。
 

@@ -86,9 +86,11 @@ python3 -B tools/check_lapis_identity.py "$deps" "$dest"
 python3 -B tools/check_lapis_boot_services.py "$dest"
 ```
 
-第二项检查从打包的内核取出 launchd 禁用项，并以本次 XNU 的版本日期运行 ArmDTPlatform 时钟代码。内核构建使用 UTC。没有可用 RTC 或 RTC 落后时以构建时间为下限，更晚的 RTC 读数优先。检查时保留输出目录中的独立源码树和未剥离内核。
+第二项检查从打包的内核取出 launchd 禁用项和一次性任务，在主机上模拟任务未加载、待重启、仍在运行及已禁用等状态，另以本次 XNU 的版本日期运行 ArmDTPlatform 时钟代码。内核构建使用 UTC。没有可用 RTC 或 RTC 落后时以构建时间为下限，更晚的 RTC 读数优先。检查时保留输出目录中的独立源码树和未剥离内核。
 
-`disable-watchdogd=1` 沿用启动前写入 Data 的 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。此分支新增 `com.apple.mobileactivationd`。临时启动也会写入该文件，回到使用旧策略的系统时由相应镜像重新生成。
+`disable-watchdogd=1` 沿用启动前写入 Data 的 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。启动时另写入 `/Library/LaunchDaemons/org.unixnu.lapis.boot-jobs.plist`。launchd 加载后，一次性任务用 `launchctl disable` 处理 `mobileactivationd` 和 `watchdogd`，只对已加载且处于非运行状态的任务请求 `bootout`，随后删除自身 plist。临时启动也会改动 Data 上的启动策略。旧版内核重新生成禁用列表。
+
+验收时用 `launchctl print-disabled system` 检查运行域。分别读取 `launchctl print system/com.apple.mobileactivationd` 和 `launchctl print system/com.apple.watchdogd`，核对任务是否卸载或启动次数停止增长。单看磁盘上的 plist 或某一时刻没有 PID 不能证明重启循环停止。
 
 ## 扬声器 HAL 与信任缓存
 
