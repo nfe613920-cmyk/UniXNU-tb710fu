@@ -1,0 +1,34 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2926,3 +2926,3 @@
+ 
+-static bool native_exec_denied(struct vnode *vp);
++static bool native_exec_denied(struct vnode *vp, bool for_stand_in);
+ /* The stand-in for a daemon on the deny-exec list: see native_exec_denied. */
+@@ -3022,3 +3022,3 @@
+ 	/* A daemon on the deny-exec list runs as its stand-in when the board has one (native_exec_stand_in below). */
+-	if (!stood_in && native_exec_denied(imgp->ip_vp) && native_exec_stand_in_present(imgp->ip_vfs_context)) {
++	if (!stood_in && native_exec_denied(imgp->ip_vp, true) && native_exec_stand_in_present(imgp->ip_vfs_context)) {
+ 		stood_in = 1;
+@@ -7532,5 +7532,6 @@
+  */
++static TUNABLE(int, lapis_disable_watchdogd, "disable-watchdogd", 0);
+ static TUNABLE_STR(native_deny_exec, 256, "deny-exec", "/usr/libexec/mobileactivationd,/usr/libexec/cryptexd");
+ static bool
+-native_exec_denied(struct vnode *vp)
++native_exec_denied(struct vnode *vp, bool for_stand_in)
+ {
+@@ -7543,3 +7544,7 @@
+ 	if (vn_getpath(vp, path, &len) == 0) {
+-		for (const char *n = native_deny_exec; *n;) {
++		/* Only substitute a present listener. A missing addon must not turn a critical spawn into EPERM. */
++		if (for_stand_in && lapis_disable_watchdogd == 1 && strcmp(path, "/usr/libexec/watchdogd") == 0) {
++			denied = true;
++		}
++		for (const char *n = native_deny_exec; *n && !denied;) {
+ 			size_t l = 0;
+@@ -7572,3 +7577,3 @@
+ 	}
+-	if (native_exec_denied(vp)) {
++	if (native_exec_denied(vp, false)) {
+ 		return EPERM;

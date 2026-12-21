@@ -12,7 +12,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import plistlib
 from pathlib import Path
 import shlex
 import shutil
@@ -214,16 +213,6 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     recipe_paths = {'cpp': records / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json',
                     'c': records / 'osfmk/DEVELOPMENT/startup.o.json',
                     'bsd': records / 'bsd/DEVELOPMENT/kern_exec.o.json'}
-    # Run the two system-job overrides after launchd imports its job database.
-    script = (ROOT / 'package/lapis-boot-jobs.sh').read_text()
-    job = plistlib.dumps({
-        'Label': 'org.unixnu.lapis.boot-jobs',
-        'ProgramArguments': ['/bin/sh', '-c', script],
-        'RunAtLoad': True,
-        'StandardErrorPath': '/dev/console',
-    })
-    (output / 'lapis-boot-jobs.h').write_text(
-        'static const char lapis_boot_jobs[] = ' + json.dumps(job.decode()) + ';\n')
     bsd_sources = {'BootWatchdogPolicy.c'}
     recipes = {name: json.loads(path.read_text().strip().rstrip(',')) for name, path in recipe_paths.items()}
     osx = output / 'macos-target.h'

@@ -28,7 +28,6 @@
  * thread_get_block_hint() hands one back as a uint32_t. Including it directly is
  * what lets the wait column be spelled out instead of printed as a raw number. */
 #include <kern/block_hint.h>
-#include "lapis-boot-jobs.h"
 
 /* vnode_if.h keeps this behind XNU_KERNEL_PRIVATE, which MakeInc.def defines
  * for the kernel build. A second identical prototype costs nothing and keeps
@@ -1197,10 +1196,6 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
     strlcat(policy, policy_head, sizeof(policy));
     if (enabled) {
         strlcat(policy, policy_watchdogd, sizeof(policy));
-        const char *job = "/Library/LaunchDaemons/org.unixnu.lapis.boot-jobs.plist";
-        if (boot_policy_write(p, scratch, job, lapis_boot_jobs, sizeof(lapis_boot_jobs) - 1) != 0) {
-            printf("TB710FU boot-policy: cannot install %s\n", job);
-        }
     }
     int error = 0;
     for (const char *c = jobs; *c;) {
@@ -1305,7 +1300,7 @@ done:
     if (!error && enabled == 1u) {
         /* The plist only gates launchd's job import; pl45b showed the job still ran
          * (exec pid 84/239 watchdogd) and its brk #1 exit panicked the kernel. The
-         * kernel side of the same boot argument (patch 0050) is what keeps that exit
+         * kernel side of the same boot argument (patch 0015) is what keeps that exit
          * from becoming a panic, so report both halves in one place. */
         printf("TB710FU boot-policy: launchd override written; kernel watchdogd exit guard armed\n");
     }
