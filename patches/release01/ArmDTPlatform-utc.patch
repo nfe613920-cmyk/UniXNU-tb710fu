@@ -1,0 +1,21 @@
+--- a/ArmDTPlatform.cpp
++++ b/ArmDTPlatform.cpp
+@@ -53,3 +53,3 @@
+ // set function that learns the time the system sets; either may be null. Whatever the clock says, the calendar never starts before the
+-// kernel it runs was built (the date in the kernel's version string, less a day for its time zone): without a clock the later
++// kernel it runs was built (UTC in the lapis release build): without a clock the later
+ // correction is then the time since that build, not the time since 1970.
+@@ -102,2 +102,3 @@
+   while (*p == ' ') ++p;
++  const bool utc = p[0] == 'U' && p[1] == 'T' && p[2] == 'C' && p[3] == ' ';
+   while (*p && *p != ' ') ++p;                      // time zone name
+@@ -109,3 +110,4 @@
+   const uint64_t days = era * 146097 + doe - 719468;
+-  return days * 86400 + hour * 3600 + minute * 60 + second;
++  const uint64_t built = days * 86400 + hour * 3600 + minute * 60 + second;
++  return utc ? built : built - 86400;              // Keep the upstream margin for local dates.
+ }
+@@ -117,3 +119,2 @@
+   uint64_t built = versionSeconds (version);
+-  if (built > 86400) built -= 86400;                // the version's time is local to where it was built
+   armdt_platform_clock_floor = built;

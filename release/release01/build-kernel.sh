@@ -9,6 +9,8 @@ cd "$ROOT"
 source .work/linux-tools/env.sh
 test -f "$ROOT/patches/xnu/core/series"
 
+# ArmDTPlatform uses the XNU version date as the calendar floor before timed starts.
+export TZ=UTC LC_TIME=C
 export JOBS="${JOBS:-8}"
 export CROSS_CLANG="$UNIXNU_TOOLCHAIN/llvm/bin/clang"
 export XNU_SOURCE_PREFIX="$(cat .work/resolved-work.txt)/tree"

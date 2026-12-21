@@ -84,6 +84,7 @@ def prepare(deps, dest, panic_hold):
     git(unixnu, 'apply', patches / 'unixnu-ubsan.patch')
     git(unixnu, 'apply', '--directory=scripts/linux', board / 'tools/linux/tb520fu/cc-kext.patch')
     git(unixnu / 'drivers/DarwinBoot', 'apply', patches / 'DarwinBoot.patch')
+    git(unixnu / 'drivers/ArmDTPlatform', 'apply', patches / 'ArmDTPlatform-utc.patch')
     checkout(inputs / 'Adreno740', work / 'Adreno740', 'fabdf173f4de125f4e5d09c961539658694e95f6')
     git(work / 'Adreno740', 'apply', patches / 'Adreno740.patch')
     git(work / 'Adreno740', 'apply', patches / 'Adreno740-smmu.patch')
