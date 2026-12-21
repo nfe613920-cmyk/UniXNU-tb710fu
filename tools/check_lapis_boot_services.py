@@ -11,7 +11,48 @@ import tempfile
 import tomllib
 
 
-def check_policy(board, kernel):
+def check_writer(build, board, expected):
+    # Exercise the same selection and bounded writes as the pre-launchd hook.
+    header, = board.glob('.work/UniXNU/out/*/*/*/tree/build/tb710fu-source-storage/lapis-launchd.h')
+    source = (board / 'package/BootWatchdogPolicy.c').read_text()
+    constants = source[source.index('static const char policy_head'):source.index('static void\nclean_stale')]
+    append = source[source.index('volatile int tb710fu_watchdog_policy_status'):
+                    source.index('int\nnative_boot_watchdog_policy_apply')]
+    body = source[source.index('    int error = 0;\n    char xml'):]
+    select = body[:body.index('    int32_t result = 0;')]
+    write_loop = body[body.index('    for (size_t sent = 0; sent < policy_len;'):
+                      body.index('    struct fchown_args owner')]
+    harness = """
+#include <errno.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include "lapis-launchd.h"
+struct write_args { int fd; char *cbuf; size_t nbyte; };
+typedef long user_ssize_t;
+#define copyout(src, dst, n) (memcpy(dst, src, n), 0)
+#define write(p, wr, n) (*(n) = fwrite((wr)->cbuf, 1, (wr)->nbyte, stdout), 0)
+""" + constants + append + """
+int main(int argc, char **argv) {
+    char scratch[1024];
+    int fd = 1, enabled = 1;
+    const char *jobs = argv[1];
+""" + select + write_loop + """
+done:
+    return error;
+}
+"""
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        exe = Path(tmp) / 'policy'
+        subprocess.run(['clang', '-I', header.parent, '-x', 'c', '-', '-o', exe],
+                       input=harness, text=True, check=True)
+        assert subprocess.check_output([exe, '']) == plistlib.dumps(expected, fmt=plistlib.FMT_BINARY)
+        extended = subprocess.check_output([exe, 'org.unixnu.extra'])
+        assert plistlib.loads(extended) == {**expected, 'org.unixnu.extra': True}
+    print('PASS: complete binary policy writes and disable-jobs extension')
+
+
+def check_policy(build, board, kernel):
     config = tomllib.loads((board / 'release/release01/unixnu.toml').read_text())
     args = next(e['args'] for e in config['entry'] if e['id'] == config['boot']['default']).split()
     assert 'disable-watchdogd=1' in args
@@ -23,7 +64,8 @@ def check_policy(board, kernel):
     assert plistlib.dumps(expected, fmt=plistlib.FMT_BINARY) in kernel
     assert b'org.unixnu.lapis.boot-jobs' not in kernel
     assert b'/usr/libexec/watchdogd\0' not in kernel
-    assert b'kernel watchdogd exit guard armed' in kernel
+    assert b'watchdogd critical exit suppressed' in kernel
+    check_writer(build, board, expected)
     print('PASS: binary launchd policy, no service substitution, watchdog exit guard')
 
 
@@ -67,5 +109,5 @@ if __name__ == '__main__':
     build = Path(sys.argv[1]).resolve()
     board = build / 'work/board'
     kernel = lzma.decompress((build / 'images/kernel.lzma').read_bytes())
-    check_policy(board, kernel)
+    check_policy(build, board, kernel)
     check_clock(build, board, kernel)
