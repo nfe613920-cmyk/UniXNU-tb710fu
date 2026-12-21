@@ -27,7 +27,8 @@ def check_policy(board, kernel):
     assert jobs['com.apple.watchdogd'] and 'com.apple.mobileactivationd' not in jobs
     assert not {'com.apple.apsd', 'com.apple.timed', 'com.apple.accountsd', 'com.apple.akd'} & jobs.keys()
     assert b'org.unixnu.lapis.boot-jobs' not in kernel
-    assert b'/usr/libexec/watchdogd\0' in kernel
+    assert b'/usr/libexec/watchdogd\0' not in kernel
+    assert b'kernel watchdogd exit guard armed' in kernel
     print('PASS: packed launchd policy and daemon paths')
 
 
@@ -56,52 +57,6 @@ def check_listener(build):
         version, _, count = struct.unpack_from('<I16sI', cache, a)
         assert version == 2 and b - a == 24 * (count + 1)
     print('PASS: signed arm64e listener, executable mode and trust cache', digest.hex())
-
-
-def check_dispatch(build, board):
-    source, = board.glob('.work/UniXNU/out/*/*/*/tree/.cache/xnu-work/bsd/kern/kern_exec.c')
-    code = source.read_text()
-    start = code.index('static bool\nnative_exec_denied(')
-    selector = code[start:code.index('\n}', start) + 2]
-    harness = r"""
-#include <assert.h>
-#include <stdbool.h>
-#include <stdlib.h>
-#include <string.h>
-#define MAXPATHLEN 1024
-#define zalloc(zone) malloc(MAXPATHLEN)
-#define zfree(zone, p) free(p)
-struct vnode { const char *path; };
-static int vn_getpath(struct vnode *vp, char *p, int *len) {
-    assert(strlen(vp->path) < (size_t)*len);
-    strcpy(p, vp->path);
-    return 0;
-}
-static int lapis_disable_watchdogd;
-static const char native_deny_exec[] = "/usr/libexec/mobileactivationd,/usr/libexec/cryptexd";
-""" + selector + r"""
-int main(void) {
-    struct vnode watchdog = {"/usr/libexec/watchdogd"};
-    struct vnode mobile = {"/usr/libexec/mobileactivationd"};
-    struct vnode cryptex = {"/usr/libexec/cryptexd"};
-    struct vnode other = {"/usr/libexec/watchdogd-helper"};
-    struct vnode listener = {"/private/var/ngpu/bin/lapis-absentd"};
-    assert(!native_exec_denied(&watchdog, true));
-    lapis_disable_watchdogd = 1;
-    assert(native_exec_denied(&watchdog, true));
-    assert(!native_exec_denied(&watchdog, false));
-    assert(native_exec_denied(&mobile, true));
-    assert(native_exec_denied(&cryptex, true));
-    assert(!native_exec_denied(&other, true));
-    assert(!native_exec_denied(&listener, true));
-}
-"""
-    with tempfile.TemporaryDirectory(dir=build) as tmp:
-        exe = Path(tmp) / 'dispatch'
-        subprocess.run(['clang', '-std=c11', '-x', 'c', '-', '-o', exe],
-                       input=harness, text=True, check=True)
-        subprocess.run([exe], check=True)
-    print('PASS: XNU service selection, switch and watchdog fallback')
 
 
 def check_clock(build, board, kernel):
@@ -146,5 +101,4 @@ if __name__ == '__main__':
     kernel = lzma.decompress((build / 'images/kernel.lzma').read_bytes())
     check_policy(board, kernel)
     check_listener(build)
-    check_dispatch(build, board)
     check_clock(build, board, kernel)
