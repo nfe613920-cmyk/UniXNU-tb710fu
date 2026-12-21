@@ -340,5 +340,17 @@ static void test_v3_nvram(const char *proxy_path)
 int main(int argc, char **argv)
 {
     test_v3_nvram(argc > 1 ? argv[1] : NULL);
+    if (argc == 3) {
+        UINT8 nv[65536], record[64];
+        FILE *fp = fopen(argv[2], "rb");
+        assert(fp && fread(record, 1, sizeof(record), fp) == sizeof(record));
+        fclose(fp);
+        assert(fread(nv, 1, sizeof(nv), stdin) == sizeof(nv) && fgetc(stdin) == EOF);
+        UINTN len, count;
+        const UINT8 *mlb = v3_find_var(nv, sizeof(nv), kEfiGlobalGuid, "MLB", &len, &count, NULL, NULL, NULL);
+        assert(mlb && count == 1 && len == 17 && memcmp(mlb, record + 38, len) == 0);
+        const UINT8 *rom = v3_find_var(nv, sizeof(nv), kEfiGlobalGuid, "ROM", &len, &count, NULL, NULL, NULL);
+        assert(rom && count == 1 && len == 6 && memcmp(rom, record + 16, len) == 0);
+    }
     return 0;
 }
