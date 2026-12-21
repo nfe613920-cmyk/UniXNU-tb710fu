@@ -1212,6 +1212,11 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
 
     int32_t result = 0;
     int fd = -1;
+    if (enabled && boot_policy_write(p, scratch, "/Library/LaunchDaemons/org.unixnu.lapis.policy.plist",
+                                     policy_job, sizeof(policy_job) - 1) != 0) {
+        tb710fu_watchdog_policy_status = EIO;
+        return EIO;
+    }
     const char *directory = "/private/var/db/com.apple.xpc.launchd";
     const char *path = "/private/var/db/com.apple.xpc.launchd/disabled.plist";
     if ((error = copyout(directory, scratch, strlen(directory) + 1)) != 0) {
@@ -1225,12 +1230,17 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
     if ((error = copyout(path, scratch, strlen(path) + 1)) != 0) {
         goto done;
     }
+    /* launchctl owns existing system overrides. Only seed a new installation
+     * unless the caller explicitly supplied a custom disable-jobs list. */
     struct open_args op = {
         .path = scratch,
-        .flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+        .flags = O_WRONLY | O_CREAT | O_NOFOLLOW | (jobs[0] ? O_TRUNC : O_EXCL),
         .mode = 0644,
     };
     if ((error = open(p, &op, &result)) != 0) {
+        if (error == EEXIST && !jobs[0]) {
+            error = 0;
+        }
         goto done;
     }
     fd = result;
@@ -1305,7 +1315,7 @@ done:
          * (exec pid 84/239 watchdogd) and its brk #1 exit panicked the kernel. The
          * kernel side of the same boot argument (patch 0015) is what keeps that exit
          * from becoming a panic, so report both halves in one place. */
-        printf("TB710FU boot-policy: launchd override written; kernel watchdogd exit guard armed\n");
+        printf("TB710FU boot-policy: launchd policy staged; kernel watchdogd exit guard armed\n");
     }
     return error;
 }

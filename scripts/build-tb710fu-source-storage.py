@@ -218,9 +218,17 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     jobs = ('com.apple.watchdogd', 'com.apple.mobileactivationd', 'com.apple.security.cryptexd',
             'com.apple.lskdd', 'com.apple.CSCSupportd', 'com.apple.mdmclient.daemon.runatboot')
     seed = plistlib.dumps(dict.fromkeys(jobs, True), fmt=plistlib.FMT_BINARY)
+    script = (ROOT / 'package/lapis-launchd-policy.sh').read_text()
+    policy_job = plistlib.dumps({
+        'Label': 'org.unixnu.lapis.policy',
+        'ProgramArguments': ['/bin/sh', '-c', script, 'lapis-policy', *jobs[:3]],
+        'RunAtLoad': True,
+        'StandardErrorPath': '/dev/console',
+    })
     # The optional disable-jobs boot argument extends an XML dictionary at runtime.
     entries = ''.join(f'<key>{job}</key><true/>' for job in jobs)
     (output / 'lapis-launchd.h').write_text(
+        'static const char policy_job[] = ' + json.dumps(policy_job.decode()) + ';\n'
         'static const unsigned char policy_seed[] = {' + ','.join(map(str, seed)) + '};\n'
         'static const char policy_watchdogd[] = ' + json.dumps(entries) + ';\n')
     bsd_sources = {'BootWatchdogPolicy.c'}
