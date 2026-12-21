@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 from pathlib import Path
 import shlex
 import shutil
@@ -213,6 +214,15 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     recipe_paths = {'cpp': records / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json',
                     'c': records / 'osfmk/DEVELOPMENT/startup.o.json',
                     'bsd': records / 'bsd/DEVELOPMENT/kern_exec.o.json'}
+    # Like OnePlus image/seed_settings.py, provide launchd with a binary dictionary.
+    jobs = ('com.apple.watchdogd', 'com.apple.mobileactivationd', 'com.apple.security.cryptexd',
+            'com.apple.lskdd', 'com.apple.CSCSupportd', 'com.apple.mdmclient.daemon.runatboot')
+    seed = plistlib.dumps(dict.fromkeys(jobs, True), fmt=plistlib.FMT_BINARY)
+    # The optional disable-jobs boot argument extends an XML dictionary at runtime.
+    entries = ''.join(f'<key>{job}</key><true/>' for job in jobs)
+    (output / 'lapis-launchd.h').write_text(
+        'static const char policy_seed[] = {' + ','.join(map(str, seed)) + '};\n'
+        'static const char policy_watchdogd[] = ' + json.dumps(entries) + ';\n')
     bsd_sources = {'BootWatchdogPolicy.c'}
     recipes = {name: json.loads(path.read_text().strip().rstrip(',')) for name, path in recipe_paths.items()}
     osx = output / 'macos-target.h'

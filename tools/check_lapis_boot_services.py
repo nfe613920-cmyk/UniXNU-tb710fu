@@ -5,8 +5,6 @@ import lzma
 from pathlib import Path
 import plistlib
 import re
-import runpy
-import struct
 import subprocess
 import sys
 import tempfile
@@ -17,46 +15,16 @@ def check_policy(board, kernel):
     config = tomllib.loads((board / 'release/release01/unixnu.toml').read_text())
     args = next(e['args'] for e in config['entry'] if e['id'] == config['boot']['default']).split()
     assert 'disable-watchdogd=1' in args
-    assert not any(a.startswith('deny-exec=') for a in args)
-    assert 'exec-stand-in=/private/var/ngpu/bin/lapis-absentd' in args
-    assert b'/usr/libexec/mobileactivationd,/usr/libexec/cryptexd\0' in kernel
-    assert not any(arg.startswith('disable-jobs=') for arg in args)
-    start = kernel.index(b'<key>com.apple.watchdogd</key>')
-    entries = kernel[start:kernel.index(b'\0', start)]
-    jobs = plistlib.loads(b'<plist version="1.0"><dict>' + entries + b'</dict></plist>')
-    assert jobs['com.apple.watchdogd'] and 'com.apple.mobileactivationd' not in jobs
-    assert not {'com.apple.apsd', 'com.apple.timed', 'com.apple.accountsd', 'com.apple.akd'} & jobs.keys()
+    assert [a for a in args if a.startswith('deny-exec=')] == ['deny-exec=none']
+    assert not any(a.startswith(('exec-stand-in=', 'disable-jobs=')) for a in args)
+    expected = dict.fromkeys(('com.apple.watchdogd', 'com.apple.mobileactivationd',
+                              'com.apple.security.cryptexd', 'com.apple.lskdd',
+                              'com.apple.CSCSupportd', 'com.apple.mdmclient.daemon.runatboot'), True)
+    assert plistlib.dumps(expected, fmt=plistlib.FMT_BINARY) in kernel
     assert b'org.unixnu.lapis.boot-jobs' not in kernel
     assert b'/usr/libexec/watchdogd\0' not in kernel
     assert b'kernel watchdogd exit guard armed' in kernel
-    print('PASS: packed launchd policy and daemon paths')
-
-
-def check_listener(build):
-    # The image builder checks FAT readback. Check the executable inside the addon.
-    scripts = Path(__file__).resolve().parents[1] / 'scripts'
-    sys.path.insert(0, str(scripts))
-    from metal_signature import cdhash
-    entries = runpy.run_path(str(scripts / 'tb520fu-metal-addon.py'))['entries']
-    images = build / 'images'
-    (listener,) = [item for name, item in entries((images / 'power-wifi.addon').read_bytes())
-                   if name == 'bin/lapis-absentd']
-    mode, data, _ = listener
-    assert mode == 0o755 and data == (build / 'lapis-absentd').read_bytes()
-    assert struct.unpack_from('<4I', data) == (0xfeedfacf, 0x100000c, 0x80000002, 2)
-    digest = cdhash(data)
-    cache = (images / 'tc-audio.bin').read_bytes()
-    modules, start, end = struct.unpack_from('<III', cache)
-    assert start == 4 + modules * 4
-    version, _, count = struct.unpack_from('<I16sI', cache, start)
-    records = list(struct.iter_unpack('<20s4s', cache[start + 24:end]))
-    assert version == 2 and count == len(records) and records == sorted(records)
-    assert records.count((digest, bytes([2, 0, 0, 0]))) == 1
-    offsets = [*struct.unpack_from(f'<{modules}I', cache, 4), len(cache)]
-    for a, b in zip(offsets, offsets[1:]):
-        version, _, count = struct.unpack_from('<I16sI', cache, a)
-        assert version == 2 and b - a == 24 * (count + 1)
-    print('PASS: signed arm64e listener, executable mode and trust cache', digest.hex())
+    print('PASS: binary launchd policy, no service substitution, watchdog exit guard')
 
 
 def check_clock(build, board, kernel):
@@ -100,5 +68,4 @@ if __name__ == '__main__':
     board = build / 'work/board'
     kernel = lzma.decompress((build / 'images/kernel.lzma').read_bytes())
     check_policy(board, kernel)
-    check_listener(build)
     check_clock(build, board, kernel)

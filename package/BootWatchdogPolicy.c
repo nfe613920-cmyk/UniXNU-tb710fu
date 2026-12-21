@@ -28,6 +28,7 @@
  * thread_get_block_hint() hands one back as a uint32_t. Including it directly is
  * what lets the wait column be spelled out instead of printed as a raw number. */
 #include <kern/block_hint.h>
+#include "lapis-launchd.h"
 
 /* vnode_if.h keeps this behind XNU_KERNEL_PRIVATE, which MakeInc.def defines
  * for the kernel build. A second identical prototype costs nothing and keeps
@@ -39,11 +40,6 @@ static const char policy_head[] =
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
     "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
     "<plist version=\"1.0\"><dict>";
-static const char policy_watchdogd[] =
-    "<key>com.apple.watchdogd</key><true/>"
-    "<key>com.apple.lskdd</key><true/>"
-    "<key>com.apple.CSCSupportd</key><true/>"
-    "<key>com.apple.mdmclient.daemon.runatboot</key><true/>";
 static const char policy_tail[] = "</dict></plist>\n";
 
 static void
@@ -1191,21 +1187,28 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
         return 0;
     }
 
-    char policy[2048];
-    policy[0] = '\0';
-    strlcat(policy, policy_head, sizeof(policy));
-    if (enabled) {
-        strlcat(policy, policy_watchdogd, sizeof(policy));
-    }
     int error = 0;
-    for (const char *c = jobs; *c;) {
-        if ((error = append_job(policy, sizeof(policy), &c)) != 0) {
-            tb710fu_watchdog_policy_status = error;
-            printf("TB710FU boot-policy: invalid disable-jobs (%d)\n", error);
-            return error;
+    char xml[2048];
+    const char *policy = policy_seed;
+    size_t policy_len = sizeof(policy_seed);
+    if (jobs[0]) {
+        strlcpy(xml, policy_head, sizeof(xml));
+        if (enabled) {
+            strlcat(xml, policy_watchdogd, sizeof(xml));
         }
+        for (const char *c = jobs; *c;) {
+            if ((error = append_job(xml, sizeof(xml), &c)) != 0) {
+                tb710fu_watchdog_policy_status = error;
+                return error;
+            }
+        }
+        policy_len = strlcat(xml, policy_tail, sizeof(xml));
+        if (policy_len >= sizeof(xml)) {
+            tb710fu_watchdog_policy_status = ENAMETOOLONG;
+            return ENAMETOOLONG;
+        }
+        policy = xml;
     }
-    strlcat(policy, policy_tail, sizeof(policy));
 
     int32_t result = 0;
     int fd = -1;
@@ -1231,7 +1234,7 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
         goto done;
     }
     fd = result;
-    for (size_t sent = 0, policy_len = strlen(policy); sent < policy_len;) {
+    for (size_t sent = 0; sent < policy_len;) {
         size_t piece = policy_len - sent < 0x1f0 ? policy_len - sent : 0x1f0;
         if ((error = copyout(policy + sent, scratch + 0x200, piece)) != 0) {
             goto done;
@@ -1266,7 +1269,7 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
         goto done;
     }
     if (st.st_uid != 0 || st.st_gid != 0 || !S_ISREG(st.st_mode) ||
-        (st.st_mode & 0777) != 0644 || st.st_size != (off_t)strlen(policy)) {
+        (st.st_mode & 0777) != 0644 || st.st_size != (off_t)policy_len) {
         error = EINVAL;
     }
 done:
