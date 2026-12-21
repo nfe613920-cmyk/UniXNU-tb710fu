@@ -2,7 +2,13 @@
 
 ## Apple 账户与 iCloud
 
-音频清理版的 Wi-Fi LinkQuality 为 100，`apsd` 报告 `invalid machine serial number: unknown`，未能获取推送客户端证书。身份候选镜像的跨重启读回、APNs 连接、账户登录及 iCloud 同步仍需实机验证。另有 `mobileactivationd` 退出码 78 和 `secd` 的 XPC 4099 错误，尚未确定与登录的关系。
+`5e43a14` 两次临时启动均读回同一组序列号、MLB、ROM 和 ECID。Wi-Fi LinkQuality 为 100，首次启动的 `apsd` 获取证书后连接 5223 端口，第二次复用证书并连接 443 端口。两次各有 49 项推送令牌获确认。
+
+系统设置和 App Store 在提交凭据后都返回 `com.apple.AppleIDAuthSupport Code=2`，底层为 `AKAuthenticationServerError -20970`。此前的 `-7012` 出现在请求补全登录信息时。App Store 首页及搜索可用，iCloud 同步因账户未登录而未验证。AuthKit 记录 Anisette 成功、设备认证失败且该错误不阻断请求。服务端拒绝的具体原因尚未确定。
+
+本机 AppleKeyStore 的权限表与 OnePlus 的 `KeyStoreStandIn` 一致，预链接内核包含 FairPlayIOKit 和 AppleCredentialManager。上轮 `mobileactivationd` 反复退出（78），另有 `secd` XPC 4099。新镜像在 launchd 加载前禁用该任务，需实机确认不再重复拉起。原有 `lskdd` 禁用策略保持不变。
+
+上轮启动日历比实际构建时间早 16 小时。网络校时和 APNs 重连均早于两次登录失败。新镜像的初始时间下限为内核构建时的 UTC；离线启动旧镜像时仍可能落后，偏差取决于镜像年龄。准确时间仍依赖校时服务。
 
 V3 NVRAM 每次启动从镜像载入。跨构建保留的是安装记录中的设备身份，运行时对其他 NVRAM 变量的修改不会写回镜像。
 

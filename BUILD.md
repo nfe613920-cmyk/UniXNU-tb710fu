@@ -83,7 +83,12 @@ RELEASE04 之后的身份分支从发布项目根目录读取 `identity/lapis/ID
 
 ```bash
 python3 -B tools/check_lapis_identity.py "$deps" "$dest"
+python3 -B tools/check_lapis_boot_services.py "$dest"
 ```
+
+第二项检查从打包的内核取出 launchd 禁用项，并以本次 XNU 的版本日期运行 ArmDTPlatform 时钟代码。内核构建使用 UTC。没有可用 RTC 或 RTC 落后时以构建时间为下限，更晚的 RTC 读数优先。检查时保留输出目录中的独立源码树和未剥离内核。
+
+`disable-watchdogd=1` 沿用启动前写入 Data 的 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。此分支新增 `com.apple.mobileactivationd`。临时启动也会写入该文件，回到使用旧策略的系统时由相应镜像重新生成。
 
 ## 扬声器 HAL 与信任缓存
 

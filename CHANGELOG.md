@@ -1,5 +1,11 @@
 # TB520FU 变更记录
 
+## RELEASE04 之后 · 账户服务与启动时间
+
+- 移植 OnePlus [eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 的 `mobileactivationd` 禁用项，复用本机启动前生成的 launchd 策略。
+- 参考 [1df1fdd](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/1df1fdda33e2a5b105c80b7c909e2531a848895a) 的 UTC 构建时间下限，在 ArmDTPlatform 初始化日历时应用，消除东八区构建时间再减一天造成的 16 小时偏差。
+- 账户登录和 APNs 的实机结果见[已知问题](KNOWN_ISSUES.md#apple-账户与-icloud)。
+
 ## RELEASE04 之后 · 设备身份
 
 - 移植 [747d59d](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/747d59d6a01542fa80371e0482455a824db1b3c6) 的 DRID v2 记录和设备树属性。保留原有 ECID 和 Wi-Fi 地址，由主机在打包时应用同一份安装记录。
