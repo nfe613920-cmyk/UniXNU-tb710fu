@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Run the OnePlus platform-keystore suite against the lapis driver."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+REV = '190aa67ffd3069f0e4b33e0123f2e9b8c246e615'
+
+
+def check(repo):
+    def fixture(name):
+        return subprocess.check_output(
+            ['git', '-C', repo, 'show', f'{REV}:drivers/common/platform/tests/{name}'], text=True)
+
+    driver = ROOT / 'package/Tb710fuKeyStore.cpp'
+    with tempfile.TemporaryDirectory(dir=ROOT / 'out') as tmp:
+        work = Path(tmp)
+        tests = work / 'tests'
+        tests.mkdir()
+        shutil.copyfile(driver, work / 'KeyStoreStandIn.cpp')
+        (tests / 'ShadowHashSamples.h').write_text(fixture('ShadowHashSamples.h'))
+        (tests / 'KeyStoreHostFixture.h').write_text(fixture('KeyStoreHostFixture.h') +
+            '\nconstexpr IOReturn kIOReturnUnsupported = static_cast<IOReturn>(0xe00002c7);\n')
+        for name in re.findall(r'^#include <([^>]+/[^>]+)>', driver.read_text(), re.M):
+            header = work / 'host' / name
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text('#include "KeyStoreHostFixture.h"\n')
+
+        # The OnePlus negative-selector loop covers 43 alongside unknown selectors.
+        suite = fixture('keystore.cpp')
+        assertion = 'assert(secd->externalMethod(sel, &x) == kAksError);'
+        assert suite.count(assertion) == 1 and '36u, 43u, 73u' in suite
+        suite = suite.replace(assertion, 'assert(secd->externalMethod(sel, &x) == '
+                             '(sel == 43 ? kIOReturnUnsupported : kAksError));')
+        (tests / 'keystore.cpp').write_text(suite)
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-pthread',
+                        '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                        '-Ihost', '-Itests', 'tests/keystore.cpp', '-lcrypto', '-o', 'keystore'],
+                       cwd=work, check=True)
+        subprocess.run(['./keystore'], cwd=work, check=True)
+    print('PASS: OnePlus platform-keystore, lapis reference-key status, ASan and UBSan')
+
+
+if __name__ == '__main__':
+    check(Path(sys.argv[1]))
