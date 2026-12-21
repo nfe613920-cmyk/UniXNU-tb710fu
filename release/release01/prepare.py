@@ -132,7 +132,13 @@ def prepare(deps, dest, panic_hold):
     (dest / 'device-dump').symlink_to(deps / 'device-dump')
     stage = work / 'lapis/release01'
     shutil.copytree(board / 'release/release01', stage)
-    for name in ('base-payload.fat', 'lapis_8g9.adt', 'data192.dbr'):
+    identity = board / 'tools/lapis_identity'
+    library = dest / 'nvram.so'
+    subprocess.run(['clang', '-std=c11', '-shared', '-fPIC', identity / 'nvram.c', '-o', library], check=True)
+    subprocess.run([sys.executable, board / 'tools/lapis_adt_identity.py',
+                    inputs / 'lapis/release01/lapis_8g9.adt', deps / 'identity/lapis/IDENTITY.BIN',
+                    'stage', library, stage / 'lapis_8g9.adt'], check=True)
+    for name in ('base-payload.fat', 'data192.dbr'):
         (stage / name).symlink_to(inputs / 'lapis/release01' / name)
     build_addons(cache, board, dest, stage)
     (dest / 'images').symlink_to(stage)
