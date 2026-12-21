@@ -21,6 +21,7 @@ def check(repo):
         work = Path(tmp)
         tests = work / 'tests'
         tests.mkdir()
+        shutil.copyfile(driver.with_name('NativeKeyStoreRefKey.h'), work / 'NativeKeyStoreRefKey.h')
         shutil.copyfile(driver, work / 'KeyStoreStandIn.cpp')
         (tests / 'ShadowHashSamples.h').write_text(fixture('ShadowHashSamples.h'))
         (tests / 'KeyStoreHostFixture.h').write_text(fixture('KeyStoreHostFixture.h') +
@@ -35,12 +36,15 @@ def check(repo):
         assertion = 'assert(secd->externalMethod(sel, &x) == kAksError);'
         assert suite.count(assertion) == 1 and '36u, 43u, 73u' in suite
         suite = suite.replace(assertion, 'assert(secd->externalMethod(sel, &x) == '
-                             '(sel == 43 ? kIOReturnUnsupported : kAksError));')
+                             '(sel == 43 ? kIOReturnBadArgument : kAksError));')
+        suite = suite.replace('#include "ShadowHashSamples.h"', '#include "ShadowHashSamples.h"\n#include "lapis_refkey.h"')
+        shutil.copyfile(ROOT / 'tests/lapis_refkey.h', tests / 'lapis_refkey.h')
         # Match the system-keychain and implicit configuration reads used by macOS.
         marker = '    // Round-trip boundary lengths'
         assert suite.count(marker) == 1
         suite = suite.replace(marker, """
     {
+        testSelector43(secd);
         int64_t gp = 0, systemGp = 0;
         assert(getGracePeriod(secd, 0, systemGp) == kIOReturnSuccess);
         assert(getGracePeriod(secd, -6, gp) == kIOReturnSuccess && gp == systemGp);
@@ -63,7 +67,7 @@ def check(repo):
                         '-Ihost', '-Itests', 'tests/keystore.cpp', '-lcrypto', '-o', 'keystore'],
                        cwd=work, check=True)
         subprocess.run(['./keystore'], cwd=work, check=True)
-    print('PASS: OnePlus platform-keystore, lapis reference-key status, ASan and UBSan')
+    print('PASS: OnePlus platform-keystore, UniXNU selector 43 class 10 bag -3, ASan and UBSan')
 
 
 if __name__ == '__main__':

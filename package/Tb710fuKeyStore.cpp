@@ -40,6 +40,7 @@
 #include <sys/random.h>
 #include <sys/uio.h>
 #include <sys/vnode.h>
+#include "NativeKeyStoreRefKey.h"
 
 namespace erhai_aks {
 constexpr uint32_t kSelCreateBag = 2, kSelSaveBag = 3, kSelUnloadBag = 4, kSelSetSystem = 5, kSelLoadBag = 6;
@@ -1723,6 +1724,61 @@ struct FvDerBuf {
     }
 };
 
+// Upstream's ref-key engine uses the same device key and wrapping primitives as selectors 10/11.
+void refKeyDigest(const uint8_t *a, size_t na, const uint8_t *b, size_t nb,
+                  const uint8_t *c, size_t nc, const uint8_t *d, size_t nd, uint8_t *digest)
+{
+    SHA256_CTX ctx;
+    SHA256_Init(&ctx);
+    if (na) SHA256_Update(&ctx, a, na);
+    if (nb) SHA256_Update(&ctx, b, nb);
+    if (nc) SHA256_Update(&ctx, c, nc);
+    if (nd) SHA256_Update(&ctx, d, nd);
+    SHA256_Final(digest, &ctx);
+}
+
+bool refKeyRandom(uint8_t *dst, size_t n)
+{
+    read_random(dst, static_cast<unsigned int>(n));
+    return true;
+}
+
+IOReturn refKeyCall(IOExternalMethodArguments *args)
+{
+    if (args->scalarInputCount != 1 || !args->scalarInput || args->scalarOutputCount)
+        return kIOReturnBadArgument;
+    // The upstream engine has a device key only. Never alias a user bag to it.
+    if (!isSystemBag(args->scalarInput[0]))
+        return kIOReturnUnsupported;
+    FvDerBuf request;
+    IOReturn rc = request.readFromArgs(args);
+    if (rc != kIOReturnSuccess)
+        return rc;
+
+    namespace rk = unixnu::aks_refkey;
+    static_assert(kTagBytes == rk::kRefTagSize);
+    const rk::CryptoOps ops = {deviceKey, refKeyDigest, wrapTag, wrapStream, refKeyRandom};
+    // Keep the combined create-and-encrypt response off the kernel stack.
+    constexpr size_t capacity = 3584;
+    auto *bytes = static_cast<uint8_t *>(IOMallocData(capacity));
+    if (!bytes)
+        return kIOReturnNoMemory;
+    rk::DerBuf out{bytes, capacity};
+    rc = static_cast<IOReturn>(rk::handleRefKeyMethod(ops, static_cast<int32_t>(args->scalarInput[0]),
+                                                     request.data, request.len, out));
+    if (rc == kIOReturnSuccess) {
+        if (out.len)
+            rc = writeOutput(args, out.data, out.len);
+        else if (args->structureOutputDescriptor)
+            args->structureOutputDescriptorSize = 0;
+        else
+            args->structureOutputSize = 0;
+    }
+    wipe(bytes, capacity);
+    IOFreeData(bytes, capacity);
+    return rc;
+}
+
 bool hasEntitlement(task_t task, const char *name)
 {
     if (!task)
@@ -2388,8 +2444,7 @@ public:
             args->scalarOutputCount = 0;
             return kIOReturnSuccess;
         case kSelRefKey:
-            // UniXNU macOS default: no reference-key provider on this board.
-            return kIOReturnUnsupported;
+            return hasCap(kCapKeys) ? refKeyCall(args) : kIOReturnNotPermitted;
         case kSelLockDevice:
             return lockDevice(args, false);
         case kSelLockDeviceNow:

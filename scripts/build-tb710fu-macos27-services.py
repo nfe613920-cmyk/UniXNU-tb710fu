@@ -335,6 +335,7 @@ extern "C" IOService *native_aes_allocate(void) { return OSTypeAlloc(NativeAES);
     gen_aks = output / 'NativeKeyStoreEvents.cpp'
     gen_aks.write_bytes((device / 'package/Tb710fuKeyStore.cpp').read_bytes())
 
+    (output / 'NativeKeyStoreRefKey.h').write_bytes((device / 'package/NativeKeyStoreRefKey.h').read_bytes())
     includes = [output, aks_dir, aes_dir, tree / '.cache/xnu-work/osfmk', tree / '.cache/xnu-work/libkern']
     sources = [
         (gen_aks, []),
