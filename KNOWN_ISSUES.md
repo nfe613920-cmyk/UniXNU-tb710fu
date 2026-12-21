@@ -14,9 +14,19 @@
 
 `83987d4` 两处登录均在 `SecKeyCreateRandomKey_ios` 创建引用密钥时记录 `AKSError=-536870212`（`0xe00002bc`）。该值匹配本地未实现选择器的通用错误，但日志没有给出 selector 编号。未证实 BAA 失败导致 SRP 拒绝。
 
-[UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 在 macOS 默认关闭软件引用密钥，启用后的实现也只支持对称密钥。本分支对 selector 43 返回 `0xe00002c7`，没有提供硬件密钥。移植后的 OnePlus 主机测试覆盖此返回值、钥匙串和 FileVault 操作。CryptoTokenKit 的实际错误映射及登录结果待实机验证。
+[UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 在 macOS 默认关闭软件引用密钥，启用后的实现也只支持对称密钥。本分支对 selector 43 返回 `0xe00002c7`，没有提供硬件密钥。移植后的 OnePlus 主机测试覆盖此返回值、钥匙串和 FileVault 操作。`5e526f6` 实机上 AKSError 变为 `0xe00002c7`。两次登录仍返回 CryptoTokenKit `-3`、`-26275` 和 `-20970`。
+
+### secd 与系统钥匙串
+
+`5e526f6` 在 07:27:19 出现 21 条 `-25291` 记录，SecCritical、SecError 和 item 各 7 条。日志未保留调用者、钥匙串域或失败操作，不能据此确定独立失败次数。两次 SRP 拒绝分别在 07:27:49 和 07:28:30。主机已复现 selector 31 将系统句柄 -6 误判为用户句柄的问题。尚未确定该调用与实机错误的关系。
+
+### 认证服务与 Cryptex
+
+本机与 [UniXNU 26C5035r](https://github.com/UniXNU/UniXNU/blob/62815157e9bd44a910fa8c727ad0f631d834796f/profiles/os/macos-27.3-26C5035r/profile.toml) 均使用 AppleCredentialManager 软件模式。App Cryptex 通过经过验证的独立只读 APFS 卷挂载。[OnePlus 的 Preboot 方案](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/cf3b9c2f2faad4447b2fdb3a8cf56ef5333829c9) 依赖同一系统盘里的 Preboot 卷。[启动约束接口](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/1fc9d07aac36b02e5de04624e9c4199b12de6b16) 针对 26C62 的 AMFI 导入。上轮 AuthenticationServicesAgent 与 PasswordBreachAgent 均出现约束不匹配记录，随后均观察到运行中的进程。
 
 ## launchd 服务重启
+
+`5e526f6` 的二进制初始配置包含六个标签，进入桌面后运行域与磁盘文件均仅保留 CSCSupportd、mdmclient.daemon.runatboot。watchdogd、mobileactivationd 和 cryptexd 截至 07:28:44 各启动 14 次。前两者最后收到 SIGTRAP，后者为 OS_REASON_LIBSYSTEM。尚未确定改写禁用表的进程。新任务的延迟执行及各目标的卸载结果需实机确认。
 
 `bb718fb` 的 `mobileactivationd` 和 `watchdogd` 标记为 disabled 后仍各启动 49 次，最后均收到 SIGTRAP。`83987d4` 的 `lapis-absentd` 文件签名通过，但系统任务的启动约束拒绝运行该程序，launchd 随后移除了 mobileactivationd 和 cryptexd。当前候选保留系统启动约束，使用任务禁用策略。`mobileactivationd` 曾出现 force-enabled 属性，仍有再次拉起的风险。
 
