@@ -52,6 +52,40 @@ done:
     print('PASS: complete binary policy writes and disable-jobs extension')
 
 
+def check_runtime_job(kernel, labels):
+    pos = kernel.index(b'<string>org.unixnu.lapis.policy</string>')
+    start = kernel.rindex(b'<?xml', 0, pos)
+    job = plistlib.loads(kernel[start:kernel.index(b'</plist>', pos) + 8])
+    args = job['ProgramArguments']
+    assert job['RunAtLoad'] and args[:2] == ['/bin/sh', '-c']
+    assert args[3:] == ['lapis-policy', *labels]
+    script = args[2].replace('/bin/launchctl', 'mockctl').replace('/usr/bin/logger', 'echo')
+    script = script.replace('/bin/rm', ':').replace('/bin/sleep', ':')
+    mock = r"""
+mockctl() {
+    case $1 in
+    print-disabled) [ "$disabled" = yes ] && echo "\"$label\" => disabled"; return 0 ;;
+    disable) disabled=yes; echo "disable $2"; return 0 ;;
+    print) [ "$absent" = yes ] && return 1; echo "state = $state" ;;
+    bootout) echo "bootout $2"; [ "$refused" = yes ] && return 1; absent=yes; return 0 ;;
+    esac
+}
+"""
+    for state, absent, disabled, refused, rc, unload in (
+            ('spawn scheduled', 'no', 'no', 'no', 0, True),
+            ('waiting', 'no', 'yes', 'yes', 1, True),
+            ('running', 'no', 'no', 'no', 1, False),
+            ('not running', 'yes', 'yes', 'no', 0, False)):
+        env = dict(state=state, absent=absent, disabled=disabled, refused=refused)
+        proc = subprocess.run(['/bin/sh', '-c', mock + script, args[3], labels[0]],
+                              text=True, stdout=subprocess.PIPE, env=env)
+        assert proc.returncode == rc, proc.stdout
+        assert ('disable system/' + labels[0] in proc.stdout) == (disabled == 'no'), proc.stdout
+        assert ('bootout system/' + labels[0] in proc.stdout) == unload, proc.stdout
+        assert 'override=disabled job=' + ('loaded' if rc else 'absent') in proc.stdout, proc.stdout
+    print('PASS: packed launchd job, scheduled, refused, live and absent services')
+
+
 def check_policy(build, board, kernel):
     config = tomllib.loads((board / 'release/release01/unixnu.toml').read_text())
     args = next(e['args'] for e in config['entry'] if e['id'] == config['boot']['default']).split()
@@ -70,6 +104,7 @@ def check_policy(build, board, kernel):
     assert b'/usr/libexec/watchdogd' not in dispatch
     assert b'watchdogd critical exit suppressed' in kernel
     check_writer(build, board, expected)
+    check_runtime_job(kernel, list(expected)[:3])
     print('PASS: binary launchd policy, no service substitution, watchdog exit guard')
 
 
