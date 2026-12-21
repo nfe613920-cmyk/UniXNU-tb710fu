@@ -42,8 +42,6 @@ static const char policy_head[] =
     "<plist version=\"1.0\"><dict>";
 static const char policy_watchdogd[] =
     "<key>com.apple.watchdogd</key><true/>"
-    /* Avoid repeated EX_CONFIG launches and queued XPC lookups on lapis. */
-    "<key>com.apple.mobileactivationd</key><true/>"
     "<key>com.apple.lskdd</key><true/>"
     "<key>com.apple.CSCSupportd</key><true/>"
     "<key>com.apple.mdmclient.daemon.runatboot</key><true/>";

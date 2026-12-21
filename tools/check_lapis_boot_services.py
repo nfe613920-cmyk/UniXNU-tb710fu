@@ -15,12 +15,14 @@ def check_policy(board, kernel):
     config = tomllib.loads((board / 'release/release01/unixnu.toml').read_text())
     args = next(e['args'] for e in config['entry'] if e['id'] == config['boot']['default']).split()
     assert 'disable-watchdogd=1' in args
-    assert [a for a in args if a.startswith('deny-exec=')] == ['deny-exec=/usr/libexec/cryptexd']
+    assert not any(a.startswith('deny-exec=') for a in args)
+    assert 'exec-stand-in=/private/var/ngpu/bin/lapis-absentd' in args
+    assert b'/usr/libexec/mobileactivationd,/usr/libexec/cryptexd\0' in kernel
     assert not any(arg.startswith('disable-jobs=') for arg in args)
     start = kernel.index(b'<key>com.apple.watchdogd</key>')
     entries = kernel[start:kernel.index(b'\0', start)]
     jobs = plistlib.loads(b'<plist version="1.0"><dict>' + entries + b'</dict></plist>')
-    assert jobs['com.apple.watchdogd'] and jobs['com.apple.mobileactivationd']
+    assert jobs['com.apple.watchdogd'] and 'com.apple.mobileactivationd' not in jobs
     assert not {'com.apple.apsd', 'com.apple.timed', 'com.apple.accountsd', 'com.apple.akd'} & jobs.keys()
     label = b'org.unixnu.lapis.boot-jobs'
     start = kernel.rindex(b'<?xml', 0, kernel.index(b'<string>' + label + b'</string>'))
@@ -59,9 +61,9 @@ launchctl() {
     pending = 'spawn scheduled'
     for overrides, a, w, expected in [
         ('', pending + '\nproperties = force-enabled', pending,
-         ['disable ' + mobile, 'bootout ' + mobile, 'disable ' + watchdog, 'bootout ' + watchdog]),
+         ['disable ' + watchdog, 'bootout ' + watchdog]),
         (both, '', '', []),
-        (both, 'not running', 'running', ['bootout ' + mobile]),
+        (both, 'not running', 'running', []),
         (both, 'running', 'waiting\npid = 91', []),
     ]:
         result = subprocess.run(['/bin/sh', '-c', mock + script], text=True, check=True,

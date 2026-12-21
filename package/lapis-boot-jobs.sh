@@ -5,7 +5,7 @@
 set -u
 disabled=$(/bin/launchctl print-disabled system)
 result=0
-for job in com.apple.mobileactivationd com.apple.watchdogd; do
+for job in com.apple.watchdogd; do
     target=system/$job
     case $disabled in
     *"\"$job\" => disabled"*) ;;

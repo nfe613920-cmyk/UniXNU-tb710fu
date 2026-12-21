@@ -38,6 +38,14 @@ def build_addons(cache, board, dest, stage):
     env = dict(os.environ, RUSTUP_HOME=str(tools / 'rustup'), CARGO_HOME=str(cargo),
                CARGO_NET_OFFLINE='true', LD64=str(tools / 'darwin/bin/ld'),
                PATH=f"{tools}/venv/bin:{tools}/sign/bin:{os.environ['PATH']}")
+    # UniXNU scripts/absent-service/build.py, using the same Linux tools as the HAL.
+    agent = dest / 'lapis-absentd'
+    subprocess.run(['clang', '--ld-path=' + env['LD64'], '-target', 'arm64e-apple-macos27.0',
+                    '-isysroot', env['SDKROOT'], '-Os', '-Wall', '-Wextra', '-Werror', '-fblocks',
+                    '-framework', 'CoreFoundation', '-o', agent,
+                    board / '.work/UniXNU/scripts/absent-service/absentd.c'], env=env, check=True)
+    subprocess.run(['rcodesign', 'sign', '-C', '/dev/null', '--binary-identifier',
+                    'org.unixnu.absentd', agent], env=env, check=True)
     audio = dest / 'audio'
     subprocess.run(['python3', 'scripts/build-tb710fu-audio-hal.py', audio],
                    cwd=board, env=env, check=True)
@@ -46,7 +54,7 @@ def build_addons(cache, board, dest, stage):
                     '--mesa-src', mesa, '--mesa-build', work / 'mesa-build',
                     '--work', work / 'build', '--out', gpu], cwd=board, env=env, check=True)
     subprocess.run(['python3', 'scripts/tb520fu-metal-addon.py',
-                    cache / '.work/lapis/release01', gpu / 'gpuaddon.bin', audio / 'Tb710fuAudio.driver', stage],
+                    cache / '.work/lapis/release01', gpu / 'gpuaddon.bin', audio / 'Tb710fuAudio.driver', agent, stage],
                    cwd=board, env=env, check=True)
 
 

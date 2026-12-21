@@ -1,4 +1,4 @@
-"""Replace the GPU bundle in the lapis NGPUADD2 payload and update GPU and HAL trust entries."""
+"""Pack the GPU bundle and absent service with their matching owner trust entries."""
 from pathlib import Path
 import struct
 import sys
@@ -28,7 +28,7 @@ def entries(data):
         yield name, (mode, content, data[start:at])
 
 
-def replace_gpu(base, gpu, audio, output):
+def replace_gpu(base, gpu, audio, agent, output):
     prefix = 'GPUBundles/NativeAdrenoMetal.bundle/'
     executable = prefix + 'Contents/MacOS/NativeAdrenoMetal'
     original = dict(entries((base / 'power-wifi.addon').read_bytes()))
@@ -36,11 +36,13 @@ def replace_gpu(base, gpu, audio, output):
     if set(replacements) != {name for name in original if name.startswith(prefix)}:
         raise ValueError('GPU bundle file list changed')
     files = original | replacements
+    service = agent.read_bytes()
+    files['bin/lapis-absentd'] = (0o755, service, None)
     content = bytearray()
     for name, (mode, body, record) in files.items():
         # Recover space in the 80 MiB FAT without changing the ADSP image.
-        if name == 'EFI/UniXNU/firmware/Adsp/adsp.mbn':
-            compressed = zopfli.zlib.compress(body, numiterations=5)
+        if record is None or name == 'EFI/UniXNU/firmware/Adsp/adsp.mbn':
+            compressed = zlib.compress(body, 9) if record is None else zopfli.zlib.compress(body, numiterations=5)
             raw = name.encode() + b'\0'
             record = (struct.pack('<IIQQ', len(raw), mode, len(body), len(compressed))
                       + raw + bytes(-len(raw) % 8)
@@ -71,11 +73,21 @@ def replace_gpu(base, gpu, audio, output):
     records[hal] = records.pop(original_hal)
     if len(records) != count:
         raise ValueError('duplicate HAL trust entry')
+    agent_hash = cdhash(service)
+    records[agent_hash] = records[hal]
+    if len(records) != count + 1:
+        raise ValueError('duplicate service trust entry')
     hashes = sorted(records)
     ident = uuid.uuid5(uuid.NAMESPACE_URL, 'org.blu-sharky.adreno-metal:' + ''.join(h.hex() for h in hashes))
     owner = struct.pack('<I16sI', version, ident.bytes, len(records))
     owner += b''.join(h + records[h] for h in hashes)
-    (output / 'tc-audio.bin').write_bytes(cache[:start] + owner + cache[end:])
+    # Owner is the first module. Move the remaining modules intact.
+    header = bytearray(cache[:start])
+    for pos in range(8, start, 4):
+        offset, = struct.unpack_from('<I', header, pos)
+        struct.pack_into('<I', header, pos, offset + 24)
+    (output / 'tc-audio.bin').write_bytes(header + owner + cache[end:])
+    print(f'absentd CDHash={agent_hash.hex()}')
     print(f'HAL CDHash={hal.hex()}, owner entries={len(records)}')
 
 
