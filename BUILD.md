@@ -90,7 +90,7 @@ python3 -B tools/check_lapis_boot_services.py "$dest"
 
 ### 软件钥匙串
 
-主机需有 C++17、OpenSSL 开发库、ASan 和 UBSan。使用包含 OnePlus 提交 `190aa67` 的本地 Git 仓库，运行其 platform-keystore 测试。测试使用本地驱动。selector 31 覆盖无参数读取、系统钥匙串句柄 -6、相邻保留句柄和写入限制。selector 43 按 UniXNU 的 macOS 默认行为检查。
+主机需有 C++17、OpenSSL 开发库、ASan 和 UBSan。使用包含 OnePlus 提交 `190aa67` 的本地 Git 仓库，运行其 platform-keystore 测试。测试使用本地驱动。selector 31 覆盖无参数读取、系统钥匙串句柄 -6、相邻保留句柄和写入限制。selector 43 在设备钥匙包上启用 UniXNU 对称引用密钥。测试覆盖 class 10、bag -3 的创建、加密、解密、包装、组合操作、ACL 和损坏数据拒绝。另用 26C5035r 的 ctkd 权限集合检查描述符输入输出、输出容量和非对称请求。主机测试使用模拟客户端，不运行 CryptoTokenKit。
 
 ```bash
 python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream/onepluspad-2pro-macos"
@@ -100,9 +100,9 @@ python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream
 
 发布配置使用 `disable-watchdogd=1` 和 `deny-exec=none`。内核只在系统禁用文件不存在时写入二进制初始表，保留已有的 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。显式传入自定义 `disable-jobs` 仍会用扩展 XML 列表覆盖该文件。
 
-内核将一次性任务 `org.unixnu.lapis.policy` 写入 Data 的 `/Library/LaunchDaemons`。任务启动后删除自己的 plist，等待 20 秒，通过 launchctl 对 `com.apple.watchdogd`、`com.apple.mobileactivationd` 和 `com.apple.security.cryptexd` 应用禁用项。仅对已加载、未运行且没有 PID 的待启动或等待任务执行 bootout。保留补丁 0015 的关键进程退出保护。临时启动也会改变 Data 上的系统禁用项。
+内核将一次性任务 `org.unixnu.lapis.policy` 写入 Data 的 `/Library/LaunchDaemons`。任务启动后删除自己的 plist，等待 20 秒，通过 launchctl 对 `com.apple.watchdogd`、`com.apple.mobileactivationd` 和 `com.apple.security.cryptexd` 应用禁用项。已有禁用项保持不变，新增记录供下次系统导入任务时读取。SIP 保持开启，不对系统服务执行 bootout。保留补丁 0015 的关键进程退出保护。临时启动也会改变 Data 上的系统禁用项。
 
-进入桌面后，用以下命令区分禁用记录、已加载任务和反复启动。若系统拒绝卸载或任务仍在运行，一次性任务会返回非零状态。稍后对照各任务的启动次数和最后退出原因。
+进入桌面后，用以下命令区分禁用记录、已加载任务和反复启动。只有三个目标都记录为 `override=disabled job=absent` 时任务才返回成功。`loaded` 表示任务仍加载，`force-enabled` 表示系统强制启用，`unknown` 表示无法确认状态。稍后对照各任务的启动次数和最后退出原因。
 
 ```sh
 launchctl print system/org.unixnu.lapis.policy

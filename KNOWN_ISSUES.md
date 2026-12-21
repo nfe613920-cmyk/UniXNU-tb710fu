@@ -14,11 +14,11 @@
 
 `83987d4` 两处登录均在 `SecKeyCreateRandomKey_ios` 创建引用密钥时记录 `AKSError=-536870212`（`0xe00002bc`）。该值匹配本地未实现选择器的通用错误，但日志没有给出 selector 编号。未证实 BAA 失败导致 SRP 拒绝。
 
-[UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 在 macOS 默认关闭软件引用密钥，启用后的实现也只支持对称密钥。本分支对 selector 43 返回 `0xe00002c7`，没有提供硬件密钥。移植后的 OnePlus 主机测试覆盖此返回值、钥匙串和 FileVault 操作。`5e526f6` 实机上 AKSError 变为 `0xe00002c7`。两次登录仍返回 CryptoTokenKit `-3`、`-26275` 和 `-20970`。
+### secd 与引用密钥
 
-### secd 与系统钥匙串
+`23b2efd` 在 07:44:14 记录了七次 PasswordBreachAgent 探测条目创建失败。secd 的 SecCritical、item 和 SecError 各七条，均指向 `aks_ref_key: e00002c7` 加密失败（class 10、bag -3）。系统设置在 07:45:07 返回 `-20970`，同秒 ctkd 记录 `-536870201`，akd 记录 `-26275`。日志未包含密钥类型，无法确认两条调用链使用同一种密钥。
 
-`5e526f6` 在 07:27:19 出现 21 条 `-25291` 记录，SecCritical、SecError 和 item 各 7 条。日志未保留调用者、钥匙串域或失败操作，不能据此确定独立失败次数。两次 SRP 拒绝分别在 07:27:49 和 07:28:30。主机已复现 selector 31 将系统句柄 -6 误判为用户句柄的问题。尚未确定该调用与实机错误的关系。
+本分支采用 [UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的软件对称引用密钥，限设备钥匙包 0 和 -3。软件密钥依赖现有设备标识，不具备硬件隔离。用户钥匙包、非对称引用密钥、硬件证明及需要生物识别的 ACL 不受支持。主机通过对称操作测试，实机 `-25291`、CryptoTokenKit `-26275` 和账户登录结果仍待确认。
 
 ### 认证服务与 Cryptex
 
@@ -26,11 +26,9 @@
 
 ## launchd 服务重启
 
-`5e526f6` 的二进制初始配置包含六个标签，进入桌面后运行域与磁盘文件均仅保留 CSCSupportd、mdmclient.daemon.runatboot。watchdogd、mobileactivationd 和 cryptexd 截至 07:28:44 各启动 14 次。前两者最后收到 SIGTRAP，后者为 OS_REASON_LIBSYSTEM。尚未确定改写禁用表的进程。新任务的延迟执行及各目标的卸载结果需实机确认。
+`23b2efd` 的 launchd 运行域和磁盘禁用表均包含三个目标，但 07:43:06 至 07:43:42，mobileactivationd 启动次数从 5 增至 8，watchdogd 从 5 增至 9，cryptexd 从 7 增至 10。SIP 拒绝后两者的 bootout（错误 150）。mobileactivationd 带有 force-enabled 属性，禁用后仍由 Mach IPC 触发。
 
-`bb718fb` 的 `mobileactivationd` 和 `watchdogd` 标记为 disabled 后仍各启动 49 次，最后均收到 SIGTRAP。`83987d4` 的 `lapis-absentd` 文件签名通过，但系统任务的启动约束拒绝运行该程序，launchd 随后移除了 mobileactivationd 和 cryptexd。当前候选保留系统启动约束，使用任务禁用策略。`mobileactivationd` 曾出现 force-enabled 属性，仍有再次拉起的风险。
-
-`83987d4` 的四次采样均未找到 watchdogd，运行域及落盘禁用列表也没有它。26C5035r 的原始任务设置了 `KeepAlive.SuccessfulExit=false`，含 IOWatchdog 匹配事件和 Mach 服务。XNU 补丁 0015 只改变进程退出后的 panic 判定，不负责停止或卸载任务。现有日志没有 watchdogd 导入、退出或移除记录，无法区分启动时跳过与后续移除。UniXNU 的 launchd 和 watchdogd 主机模拟固定了其他版本的二进制，不能用于本构建归因。
+当前策略保留系统启动约束和 SIP，通过 launchctl 维护持久禁用项。下一次启动时是否跳过导入仍待确认。强制启用的任务可能继续运行。XNU 补丁 0015 只防止 watchdogd 退出引发 panic。
 
 ## NVRAM 持久化范围
 

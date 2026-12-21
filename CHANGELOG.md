@@ -3,8 +3,8 @@
 ## RELEASE04 之后 · 账户服务与启动时间
 
 - 参考 [AppleKeyStoreState 5b99277](https://github.com/UniXNU/AppleKeyStoreState/commit/5b99277a106ebd9b6fbf2af4009fdd4bbcab8fb3) 支持 selector 31 的系统钥匙串和无参数配置查询，保留现有锁屏宽限期与写入权限。
-- 采用 [OnePlus eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 的系统任务处理方式。常规启动保留现有禁用表，启动后独立检查目标任务是否已禁用和卸载。
-- 移植 [AppleKeyStoreState c905c79](https://github.com/UniXNU/AppleKeyStoreState/commit/c905c790fdba3bc728e2d7b328292aee5ec18237) 的 macOS 默认行为。selector 43 返回 `kIOReturnUnsupported`，其他选择器及 FileVault 数据格式不变。
+- 移植 [AppleKeyStoreState f08daaa](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的 selector 43 对称引用密钥实现和主机用例，覆盖设备钥匙包上 class 10 的数据加解密，沿用本机钥匙串权限。
+- 参考 [OnePlus eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 持久化服务禁用项。保留 SIP 和现有禁用记录，分别报告强制启用、仍加载、缺席和查询失败。
 - 参考 [OnePlus 7e91e2a](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/7e91e2a7e05e0a7e426c2cd835a522e1a3b653d9) 使用二进制 launchd 禁用策略，移除 `lapis-absentd` 替换、配套信任条目和 watchdogd 进程替换补丁。保留关键进程退出保护。
 - 参考 [1df1fdd](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/1df1fdda33e2a5b105c80b7c909e2531a848895a) 的 UTC 构建时间下限，在 ArmDTPlatform 初始化日历时应用，消除东八区构建时间再减一天造成的 16 小时偏差。
 - 账户登录和 APNs 的实机结果见[已知问题](KNOWN_ISSUES.md#apple-账户与-icloud)。
