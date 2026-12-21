@@ -221,7 +221,7 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
     # The optional disable-jobs boot argument extends an XML dictionary at runtime.
     entries = ''.join(f'<key>{job}</key><true/>' for job in jobs)
     (output / 'lapis-launchd.h').write_text(
-        'static const char policy_seed[] = {' + ','.join(map(str, seed)) + '};\n'
+        'static const unsigned char policy_seed[] = {' + ','.join(map(str, seed)) + '};\n'
         'static const char policy_watchdogd[] = ' + json.dumps(entries) + ';\n')
     bsd_sources = {'BootWatchdogPolicy.c'}
     recipes = {name: json.loads(path.read_text().strip().rstrip(',')) for name, path in recipe_paths.items()}

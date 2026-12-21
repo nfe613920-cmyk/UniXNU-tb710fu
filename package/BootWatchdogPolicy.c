@@ -1189,7 +1189,7 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
 
     int error = 0;
     char xml[2048];
-    const char *policy = policy_seed;
+    const unsigned char *policy = policy_seed;
     size_t policy_len = sizeof(policy_seed);
     if (jobs[0]) {
         strlcpy(xml, policy_head, sizeof(xml));
@@ -1207,7 +1207,7 @@ native_boot_watchdog_policy_apply(proc_t p, user_addr_t scratch)
             tb710fu_watchdog_policy_status = ENAMETOOLONG;
             return ENAMETOOLONG;
         }
-        policy = xml;
+        policy = (const unsigned char *)xml;
     }
 
     int32_t result = 0;
