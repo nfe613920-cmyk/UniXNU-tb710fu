@@ -36,6 +36,27 @@ def check(repo):
         assert suite.count(assertion) == 1 and '36u, 43u, 73u' in suite
         suite = suite.replace(assertion, 'assert(secd->externalMethod(sel, &x) == '
                              '(sel == 43 ? kIOReturnUnsupported : kAksError));')
+        # Match the system-keychain and implicit configuration reads used by macOS.
+        marker = '    // Round-trip boundary lengths'
+        assert suite.count(marker) == 1
+        suite = suite.replace(marker, """
+    {
+        int64_t gp = 0, systemGp = 0;
+        assert(getGracePeriod(secd, 0, systemGp) == kIOReturnSuccess);
+        assert(getGracePeriod(secd, -6, gp) == kIOReturnSuccess && gp == systemGp);
+        for (int64_t bag : {-4, -5, -7})
+            assert(getGracePeriod(secd, bag, gp) == kIOReturnNotFound);
+        assert(setConfig(secd, -6, configDer({})) == kIOReturnNotFound);
+        uint8_t buf[64]{};
+        IOExternalMethodArguments implicit{nullptr, 0, nullptr, 0, buf, sizeof(buf)};
+        assert(secd->externalMethod(31, &implicit) == kIOReturnSuccess);
+        std::map<std::string, int64_t> fields;
+        assert(decodeDerState(buf, implicit.structureOutputSize, fields));
+        assert(fields.at("gp") == systemGp);
+        implicit.scalarInputCount = 1;
+        assert(secd->externalMethod(31, &implicit) == kIOReturnBadArgument);
+    }
+""" + marker)
         (tests / 'keystore.cpp').write_text(suite)
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-pthread',
                         '-fsanitize=address,undefined', '-fno-sanitize-recover=all',

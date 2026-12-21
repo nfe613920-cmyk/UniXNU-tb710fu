@@ -2096,14 +2096,20 @@ class AppleKeyStoreUserClient final : public IOUserClient {
         return fGrace->write(change.gracePeriod) ? kIOReturnSuccess : kAksError;
     }
 
-    // aks_get_configuration: scalar bag; struct out: the DER dictionary MKBGetDeviceConfigurations reads.
+    // Selector 31 accepts the implicit device bag and AKSHandle.systemKeychain.
     IOReturn getConfiguration(IOExternalMethodArguments *args) const
     {
-        if (args->scalarInputCount != 1 || !args->scalarInput || args->scalarOutputCount != 0)
+        if (args->scalarInputCount > 1 || args->scalarOutputCount != 0 ||
+            (args->scalarInputCount == 1 && !args->scalarInput))
             return kIOReturnBadArgument;
-        IOReturn rc = configBag(args->scalarInput[0]);
-        if (rc != kIOReturnSuccess)
-            return rc;
+        if (args->scalarInputCount == 1) {
+            int32_t handle = 0;
+            if (!normHandle(args->scalarInput[0], handle) || handle != kAnyCallerDeviceHandle) {
+                IOReturn rc = configBag(args->scalarInput[0]);
+                if (rc != kIOReturnSuccess)
+                    return rc;
+            }
+        }
         const DerEntry entries[] = {{"cf", kConfigFlagGracePeriodSet}, {"gp", fGrace->read()}};
         uint8_t der[32];
         size_t n = encodeDerDict(entries, der, sizeof(der));
