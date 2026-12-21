@@ -5,6 +5,8 @@ import lzma
 from pathlib import Path
 import plistlib
 import re
+import runpy
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,79 @@ def check_policy(board, kernel):
     assert b'org.unixnu.lapis.boot-jobs' not in kernel
     assert b'/usr/libexec/watchdogd\0' in kernel
     print('PASS: packed launchd policy and daemon paths')
+
+
+def check_listener(build):
+    # The image builder checks FAT readback. Check the executable inside the addon.
+    scripts = Path(__file__).resolve().parents[1] / 'scripts'
+    sys.path.insert(0, str(scripts))
+    from metal_signature import cdhash
+    entries = runpy.run_path(str(scripts / 'tb520fu-metal-addon.py'))['entries']
+    images = build / 'images'
+    (listener,) = [item for name, item in entries((images / 'power-wifi.addon').read_bytes())
+                   if name == 'bin/lapis-absentd']
+    mode, data, _ = listener
+    assert mode == 0o755 and data == (build / 'lapis-absentd').read_bytes()
+    assert struct.unpack_from('<4I', data) == (0xfeedfacf, 0x100000c, 0x80000002, 2)
+    digest = cdhash(data)
+    cache = (images / 'tc-audio.bin').read_bytes()
+    modules, start, end = struct.unpack_from('<III', cache)
+    assert start == 4 + modules * 4
+    version, _, count = struct.unpack_from('<I16sI', cache, start)
+    records = list(struct.iter_unpack('<20s4s', cache[start + 24:end]))
+    assert version == 2 and count == len(records) and records == sorted(records)
+    assert records.count((digest, bytes([2, 0, 0, 0]))) == 1
+    offsets = [*struct.unpack_from(f'<{modules}I', cache, 4), len(cache)]
+    for a, b in zip(offsets, offsets[1:]):
+        version, _, count = struct.unpack_from('<I16sI', cache, a)
+        assert version == 2 and b - a == 24 * (count + 1)
+    print('PASS: signed arm64e listener, executable mode and trust cache', digest.hex())
+
+
+def check_dispatch(build, board):
+    source, = board.glob('.work/UniXNU/out/*/*/*/tree/.cache/xnu-work/bsd/kern/kern_exec.c')
+    code = source.read_text()
+    start = code.index('static bool\nnative_exec_denied(')
+    selector = code[start:code.index('\n}', start) + 2]
+    harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#define MAXPATHLEN 1024
+#define zalloc(zone) malloc(MAXPATHLEN)
+#define zfree(zone, p) free(p)
+struct vnode { const char *path; };
+static int vn_getpath(struct vnode *vp, char *p, int *len) {
+    assert(strlen(vp->path) < (size_t)*len);
+    strcpy(p, vp->path);
+    return 0;
+}
+static int lapis_disable_watchdogd;
+static const char native_deny_exec[] = "/usr/libexec/mobileactivationd,/usr/libexec/cryptexd";
+""" + selector + r"""
+int main(void) {
+    struct vnode watchdog = {"/usr/libexec/watchdogd"};
+    struct vnode mobile = {"/usr/libexec/mobileactivationd"};
+    struct vnode cryptex = {"/usr/libexec/cryptexd"};
+    struct vnode other = {"/usr/libexec/watchdogd-helper"};
+    struct vnode listener = {"/private/var/ngpu/bin/lapis-absentd"};
+    assert(!native_exec_denied(&watchdog, true));
+    lapis_disable_watchdogd = 1;
+    assert(native_exec_denied(&watchdog, true));
+    assert(!native_exec_denied(&watchdog, false));
+    assert(native_exec_denied(&mobile, true));
+    assert(native_exec_denied(&cryptex, true));
+    assert(!native_exec_denied(&other, true));
+    assert(!native_exec_denied(&listener, true));
+}
+"""
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        exe = Path(tmp) / 'dispatch'
+        subprocess.run(['clang', '-std=c11', '-x', 'c', '-', '-o', exe],
+                       input=harness, text=True, check=True)
+        subprocess.run([exe], check=True)
+    print('PASS: XNU service selection, switch and watchdog fallback')
 
 
 def check_clock(build, board, kernel):
@@ -70,4 +145,6 @@ if __name__ == '__main__':
     board = build / 'work/board'
     kernel = lzma.decompress((build / 'images/kernel.lzma').read_bytes())
     check_policy(board, kernel)
+    check_listener(build)
+    check_dispatch(build, board)
     check_clock(build, board, kernel)

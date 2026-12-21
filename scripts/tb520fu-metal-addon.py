@@ -5,8 +5,6 @@ import sys
 import uuid
 import zlib
 
-import zopfli.zlib
-
 from metal_signature import cdhash
 
 
@@ -29,6 +27,8 @@ def entries(data):
 
 
 def replace_gpu(base, gpu, audio, agent, output):
+    import zopfli.zlib
+
     prefix = 'GPUBundles/NativeAdrenoMetal.bundle/'
     executable = prefix + 'Contents/MacOS/NativeAdrenoMetal'
     original = dict(entries((base / 'power-wifi.addon').read_bytes()))
