@@ -6,16 +6,21 @@
 
 | 用途 | 构建提交 | 本机目录 |
 |---|---|---|
-| 最新主机构建 | `3119b69514c16f2770be441b418487b62b4dee0c` | `out/release01-frNNdjuM/` |
+| 最新实机临时启动验证 | `3119b69514c16f2770be441b418487b62b4dee0c` | `out/release01-frNNdjuM/` |
 | 看门狗后端基线 | `f0a857791e5b2fe9d04ccc5788fd91c92aecbf69` | `out/release01-Ijyif57b/` |
 | Preboot 修复候选 | `eca093a` | `out/release01-HzGayC5V/` |
-| 最后实机验证 | `58914fc` | `out/release01-gJOTGO9Y/`，实机日志在 `device/` |
+| 上一实机验证基线 | `58914fc` | `out/release01-gJOTGO9Y/`，实机日志在 `device/` |
 
-### 最新主机构建
+### 最新构建与实机临时启动验收（`3119b69`，`out/release01-frNNdjuM/`）
 
 - 未剥离运行内核 UUID：`2DF3AE7E-1FA5-37B1-9C94-95817222BE26`。外层 `kernel.macho` UUID：`B2CA9932-BEED-62E1-BC2B-0EE46B32C72D`，SHA-256：`59207b777abae8bf3922bb7129a251c235d6ad0b1a2a3fd6d9604d79229cb853`（LZMA `24,182,304` B）。GPU 插件 CDHash（24 补丁）：`3762a662e96f17d32d1d55d1deb77f49f11bdbf7`（`gpuaddon.bin` `3,324,288` B），HAL CDHash：`4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。
 - 临时镜像 `images/tb520fu-xnu-release01.img`：`66,506,752` 字节；`payload.fat`：`161074/161286` 簇（CRC32 `0x7b2560cb`）；持久化 `boot.img`（`1,437,696` B 载荷）与 `vendor_boot.img`（`89,264,128` B 载荷）均通过 AVB，BootShim 10/10。
-- 已通过 Block ABI、内核压缩回读、FAT、临时镜像、持久化镜像及 AVB、BootShim 10/10、SoftwareAES ASan/UBSan、NativeMetal Rust 单元测试（`metal-plan` 53/53、`backend-xnu-adreno` 23/23、`native-metal-v2-ffi` 39/39）、AppleKeyStore、身份与 ADT、启动策略、时钟、Preboot、脱敏日志、三项看门狗 Unicorn 回放与 Gunyah 状态机 ASan/UBSan 测试。**均仅完成主机验证，待设备接入后统一实机测试**（暂缓移植 `ArmCpu` PSCI 深睡、`Ath12kWifi` AWDL HWDP 及大型 GPU 性能重构直至实机可测）。
+- **主机验证**：已通过 Block ABI、内核压缩回读、FAT、临时镜像、持久化镜像及 AVB、BootShim 10/10、SoftwareAES ASan/UBSan（3/3）、NativeMetal Rust 单元测试（`metal-plan` 53/53、`backend-xnu-adreno` 23/23、`native-metal-v2-ffi` 39/39）、AppleKeyStore、身份与 ADT、启动策略、时钟、Preboot、脱敏日志、三项看门狗 Unicorn 回放与 Gunyah 状态机 ASan/UBSan 测试。
+- **实机临时启动验证（2026-12-22，`HA2437CC` `fastboot boot`，未刷写持久化分区）**：
+  - 实机运行 `kern.uuid=2DF3AE7E-1FA5-37B1-9C94-95817222BE26`（8 核，`hw.memsize=9558818816`，SIP `enabled`，`/`、`/System/Volumes/Preboot` 与 `/System/Library/Extensions` 均为只读挂载）。
+  - `NativeAES`（`NativeAESSoftwareKeysOnly=Yes`，`retain 7`）与 `AppleKeyStore`（`KeyOperationsAvailable=Yes`，`NativeKeyStoreEvents=Yes`，`retain 89`）均已注册活跃；`NativeAdrenoMetal.bundle` 实机 CDHash `3762a662e96f17d32d1d55d1deb77f49f11bdbf7`（`m2v_runtime=false`、`turnip_runtime=false`），`Tb710fuAudio.driver` CDHash `4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。
+  - Adreno 750 实机 Metal 专项回归全通过：UBWC 4.0 `0x1F` 私有渲染目标 6 种格式（`BGRA8Unorm`、`RGBA16Float`、`RGBA32Float`、`R32Float`、`RG8Unorm`、`Depth32Float`）绘制与读回全部逐像素通过；8 线程并发 `newFunctionWithName:` 480 次调用 0 失败（`0046`）；`MTLParallelRenderCommandEncoder` 并发 `commit` 同步完成（`status=4`，`0045`）；全程 `WindowServer`、`Dock`、`Finder` PID 不变。
+  - 默认参数下 `watchdogd` 仍由 0015 拦截关键退出（`rv=0x5`），可选 `tb710fu-gh-wdt=1` 尚未在实机开启测试。
 
 ### watchdogd 证据和下一步
 
