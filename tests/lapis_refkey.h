@@ -48,8 +48,9 @@ static std::vector<uint8_t> derDict(std::vector<std::pair<std::string, std::vect
 }
 
 static IOReturn callRefKey(IOUserClient *client, const std::vector<uint8_t> &req,
-                           std::vector<uint8_t> &respOut, bool useDescriptor = false) {
-    uint64_t bagIn[1] = {static_cast<uint64_t>(-3)};
+                           std::vector<uint8_t> &respOut, bool useDescriptor = false,
+                           int32_t bag = -3) {
+    uint64_t bagIn[1] = {static_cast<uint64_t>(bag)};
     if (useDescriptor) {
         IOMemoryDescriptor desc;
         IOExternalMethodArguments a{bagIn, 1, nullptr, 0, nullptr, 0, &desc, 0, req.data(), (uint32_t)req.size()};
@@ -64,6 +65,21 @@ static IOReturn callRefKey(IOUserClient *client, const std::vector<uint8_t> &req
     if (rc == kIOReturnSuccess) respOut.assign(outBuf, outBuf + a.structureOutputSize);
     else respOut.clear();
     return rc;
+}
+
+static std::vector<uint8_t> testUserRefKey(IOUserClient *owner, IOUserClient *other) {
+    std::vector<uint8_t> blob, cipher, result;
+    auto create = derDict({{"o", derUtf8("oc")}, {"bc", derInt(10)}, {"kt", derInt(0)}});
+    assert(callRefKey(owner, create, blob, false, -501) == kIOReturnSuccess);
+    auto encrypt = derDict({{"o", derUtf8("oe")}, {"rk", blob}, {"d", derOctet({1, 2, 3})}});
+    assert(callRefKey(owner, encrypt, cipher, true, -2) == kIOReturnSuccess);
+    auto decrypt = derDict({{"o", derUtf8("od")}, {"rk", blob}, {"d", cipher}});
+    assert(callRefKey(owner, decrypt, result, false, -501) == kIOReturnSuccess);
+    assert(result == derOctet({1, 2, 3}));
+    assert(callRefKey(other, decrypt, result, false, -501) != kIOReturnSuccess);
+    assert(callRefKey(other, decrypt, result, false, -502) == unixnu::aks_refkey::kReturnDecodeError);
+    assert(callRefKey(owner, decrypt, result) == unixnu::aks_refkey::kReturnDecodeError);
+    return decrypt;
 }
 
 static void testTokenClient(IOUserClient *token, IOUserClient *stateOnly) {

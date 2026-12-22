@@ -68,13 +68,28 @@ def check(repo):
         assert(secd->externalMethod(31, &implicit) == kIOReturnBadArgument);
     }
 """ + marker)
+        for marker, calls in (
+            ('    // 5. applekeystored', """
+    auto decrypt501 = testUserRefKey(secd501, secd502);
+    std::vector<uint8_t> recovered501;
+"""),
+            ('        IOExternalMethodArguments blocked{uIn501', """
+        assert(callRefKey(secd501, decrypt501, recovered501, false, -2) != kIOReturnSuccess);
+        assert(callRefKey(secd501, decrypt501, recovered501, false, -501) != kIOReturnSuccess);
+"""),
+            ('        // Pre-reboot secd501 blob', """
+        assert(callRefKey(secd501r, decrypt501, recovered501, false, -2) == kIOReturnSuccess);
+        assert(recovered501 == derOctet({1, 2, 3}));
+""")):
+            assert suite.count(marker) == 1
+            suite = suite.replace(marker, calls + marker)
         (tests / 'keystore.cpp').write_text(suite)
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-pthread',
                         '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                         '-Ihost', '-Itests', 'tests/keystore.cpp', '-lcrypto', '-o', 'keystore'],
                        cwd=work, check=True)
         subprocess.run(['./keystore'], cwd=work, check=True)
-    print('PASS: OnePlus platform-keystore, UniXNU selector 43 class 10 bag -3, ctkd permissions, ASan and UBSan')
+    print('PASS: OnePlus platform-keystore, UniXNU selector 43 class 10 device/session/user bags, lock and reload, ctkd permissions, ASan and UBSan')
 
 
 if __name__ == '__main__':

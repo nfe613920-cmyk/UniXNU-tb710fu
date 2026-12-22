@@ -1743,13 +1743,13 @@ bool refKeyRandom(uint8_t *dst, size_t n)
     return true;
 }
 
-IOReturn refKeyCall(IOExternalMethodArguments *args)
+bool refKeyBagKey(uint32_t uid, uint32_t keyClass, uint8_t *key)
 {
-    if (args->scalarInputCount != 1 || !args->scalarInput || args->scalarOutputCount)
-        return kIOReturnBadArgument;
-    // The upstream engine has a device key only. Never alias a user bag to it.
-    if (!isSystemBag(args->scalarInput[0]))
-        return kIOReturnUnsupported;
+    return uid ? userClassKey(uid, keyClass, key) : deviceKey(key);
+}
+
+IOReturn refKeyCall(IOExternalMethodArguments *args, uint32_t uid)
+{
     FvDerBuf request;
     IOReturn rc = request.readFromArgs(args);
     if (rc != kIOReturnSuccess)
@@ -1757,7 +1757,7 @@ IOReturn refKeyCall(IOExternalMethodArguments *args)
 
     namespace rk = unixnu::aks_refkey;
     static_assert(kTagBytes == rk::kRefTagSize);
-    const rk::CryptoOps ops = {deviceKey, refKeyDigest, wrapTag, wrapStream, refKeyRandom};
+    const rk::CryptoOps ops = {uid, refKeyBagKey, refKeyDigest, wrapTag, wrapStream, refKeyRandom};
     // Keep the combined create-and-encrypt response off the kernel stack.
     constexpr size_t capacity = 3584;
     auto *bytes = static_cast<uint8_t *>(IOMallocData(capacity));
@@ -2443,8 +2443,23 @@ public:
         case 0: case 26: case 27: case 55: case 101: case 102:
             args->scalarOutputCount = 0;
             return kIOReturnSuccess;
-        case kSelRefKey:
-            return hasCap(kCapKeys) ? refKeyCall(args) : kIOReturnNotPermitted;
+        case kSelRefKey: {
+            if (!hasCap(kCapKeys))
+                return kIOReturnNotPermitted;
+            if (args->scalarInputCount != 1 || !args->scalarInput || args->scalarOutputCount)
+                return kIOReturnBadArgument;
+            const uint64_t bag = args->scalarInput[0];
+            if (isSystemBag(bag))
+                return refKeyCall(args, 0);
+            uint32_t uid = 0;
+            int32_t canon = 0;
+            bool unlocked = false;
+            if (resolveUser(bag, true, uid, canon, unlocked) != kIOReturnSuccess)
+                return kIOReturnUnsupported;
+            if (!unlocked)
+                return kAksError;
+            return refKeyCall(args, uid);
+        }
         case kSelLockDevice:
             return lockDevice(args, false);
         case kSelLockDeviceNow:

@@ -402,8 +402,9 @@ inline int32_t checkAcl(DerView ed, const char *op) {
 // ---- Crypto callbacks supplied by AppleKeyStoreState ----------------------------------------
 
 struct CryptoOps {
-    // Returns 32-byte device key derived from native_aks_device_id().
-    bool (*getDeviceKey)(uint8_t keyOut[32]);
+    // The user client resolves and authorizes the bag before DER dispatch.
+    uint32_t ownerUid;
+    bool (*getBagKey)(uint32_t ownerUid, uint32_t keyClass, uint8_t keyOut[32]);
     // Computes SHA-256 over up to 4 contiguous spans (nullptr/0 entries skipped).
     void (*sha256Parts)(const uint8_t *p0, size_t n0, const uint8_t *p1, size_t n1,
                         const uint8_t *p2, size_t n2, const uint8_t *p3, size_t n3,
@@ -419,18 +420,18 @@ struct CryptoOps {
 inline bool deriveRefKeySubkey(const CryptoOps &crypto, uint32_t keyClass,
                                const uint8_t keyId[kRefKeyIdSize], const char *label,
                                uint8_t subkeyOut[32]) {
-    uint8_t devKey[32];
-    if (!crypto.getDeviceKey(devKey)) return false;
+    uint8_t bagKey[32];
+    if (!crypto.getBagKey(crypto.ownerUid, keyClass, bagKey)) return false;
     uint8_t clsLe[4];
     storeLe32(clsLe, keyClass);
-    crypto.sha256Parts(devKey, sizeof devKey,
+    crypto.sha256Parts(bagKey, sizeof bagKey,
                        reinterpret_cast<const uint8_t *>(label), strlen(label),
                        clsLe, sizeof clsLe, keyId, kRefKeyIdSize, subkeyOut);
-    wipeBytes(devKey, sizeof devKey);
+    wipeBytes(bagKey, sizeof bagKey);
     return true;
 }
 
-// Authenticates the ref-key metadata (magic, class, type, key_id, external_data) with deviceKey.
+// Authenticates the ref-key metadata (magic, class, type, key_id, external_data) with the resolved bag key.
 inline bool computeRefKeyBlobTag(const CryptoOps &crypto, int64_t keyClass, int64_t keyType,
                                  const uint8_t keyId[kRefKeyIdSize], DerView ed,
                                  uint8_t tagOut[kRefTagSize]) {
@@ -546,7 +547,7 @@ inline int32_t buildRefKeyBlob(const CryptoOps &crypto, int64_t keyClass, int64_
 
 // Seals plaintext into a DER OCTET STRING carrying:
 //   ['UXRC' (4B) || le32(keyClass) (4B) || keyId (16B) || wrapTag (8B) || wrapStream(plain) (N)]
-// keyed by SHA-256(deviceKey || "UXRC-KEY" || le32(keyClass) || keyId).
+// keyed by SHA-256(bagKey || "UXRC-KEY" || le32(keyClass) || keyId).
 inline int32_t sealPayload(const CryptoOps &crypto, int64_t keyClass,
                            const uint8_t keyId[kRefKeyIdSize], DerView plain, DerBuf &cipherDer) {
     if (plain.len > kMaxPlaintextSize) return kReturnNoSpace;
