@@ -47,7 +47,7 @@
 26C5035r 同 UUID 二进制与 `58914fc` 的退出报告已定位三处故障。
 
 - cryptexd 的 `_daemon_init_state_directory` 在 Preboot 调用 mkdirat 时收到 EROFS（LIBSYSTEM 2）。0058 在 Data 预建目录，0059 让只读 bindfs 查询 mkdir 目标，已有 vnode 由 mkdir1at 返回 EEXIST。服务能否完成后续初始化、生成运行时 init 标记及是否需要额外写入，待实机验证。
-- watchdogd 在偏移 `0xc948` 因找不到 IOWatchdog 触发 SIGTRAP。TB710FU 的符号地址及虚表区分值匹配，但其启用、停用和续期方法均为空操作。lapis 原厂系统使用 Gunyah，当前启动参数 `wdt=-1` 关闭原生监控。0015 保留关键进程退出保护，服务仍会重启。见[驱动与固件接口分析](docs/lapis-watchdog.md)。
+- watchdogd 在偏移 `0xc948` 因找不到 IOWatchdog 触发 SIGTRAP。`0xb030` 在非内部诊断版本下强制查找 `IOPMUPrimary`（不读 EDT `no-pmu`），lapis 无真实 `IOPMUPrimary` 提供者。`f0a8577` 已加入默认关闭的 Gunyah 后端（`tb710fu-gh-wdt=1` 显式启用），默认配置仍保留 `wdt=-1`、`disable-watchdogd=1`、0015 与 SIP，实机问题未关闭。TB710FU 的符号地址及虚表区分值匹配，但其启用、停用和续期方法均为空操作。见[驱动与固件接口分析](docs/lapis-watchdog.md)。
 - mobileactivationd 的 `valid_oic_and_oik` 在偏移 `0x3abec` 调用 `bootpolicy_get_oic`，返回 2 时映射到 -9，尚未进入证书内容验证。Hardware 卷 firmlink 和 MobileActivation 目录均已存在，BootPolicy 未能取得 OIC 的原因仍待确认。
 
 ## NVRAM 持久化范围

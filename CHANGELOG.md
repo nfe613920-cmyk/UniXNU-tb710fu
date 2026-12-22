@@ -2,6 +2,8 @@
 
 ## RELEASE04 之后 · 账户服务与启动时间
 
+- 扩展 `watchdogd`、原厂 Gunyah 模块及内核 `IOWatchdog` 离线回放，核实非内部诊断版强制 `IOPMUPrimary`、`gh_virt_wdt` 错误映射与状态解码、`qcom_wdt_core` 原厂默认值（9360/11000/14000 ms）与挂起/恢复顺序、以及 `IOWatchdog::newUserClient`/`checkWatchdog` 语义。
+- 新增默认关闭的 Gunyah 虚拟看门狗后端（`package/Tb710fuWatchdog/`，需 `tb710fu-gh-wdt=1`）、待机/关机接线与 C++17 ASan/UBSan 主机测试，参考 `limingerf/UniXNU-tb710fu@58abced63c1b03c2fe5bbbafe2eabfa22ed2621d` 复用 26C5035r 符号 VA 与 276 项 PAC 区分值，不伪造 `IOPMUPrimary`。
 - 新增 [watchdogd 离线回归](docs/lapis-watchdog.md)，覆盖 26C5035r 连接失败位置、IOWatchdog 启动参数和原厂 Gunyah 调用。
 - 在只读挂载 Preboot 前为 cryptexd 预建状态目录。bindfs 对 mkdir 查询已有目标，缺失时仍拒绝创建。
 

@@ -116,7 +116,16 @@ python3 -B tests/lapis_account_events.py
 .work/lapis/sim/bin/python -B tools/check_lapis_watchdog_kernel.py "$dest" out/upstream/limingerf
 ```
 
-三项分别覆盖原版进程的 IOKit 连接分支、原厂模块进入 SMC 前的参数、打包内核 ABI 与默认启动项的监控状态。详见[看门狗分析](docs/lapis-watchdog.md)。
+三项分别覆盖原版进程的 IOKit 连接分支、原厂模块进入 SMC 前的参数、打包内核 ABI 与默认启动项的监控状态（含非内部诊断 `IOPMUPrimary`、`gh_virt_wdt` 错误映射与 `qcom_wdt_core` 挂起/恢复顺序及 `IOWatchdog` 语义）。详见[看门狗分析](docs/lapis-watchdog.md)。
+
+主机 C++17 ASan/UBSan 状态机单元测试：
+
+```bash
+mkdir -p build
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+  -Ipackage/Tb710fuWatchdog tests/tb520fu_gunyah_watchdog.cpp -o build/tb520fu-gunyah-watchdog-test
+UBSAN_OPTIONS=halt_on_error=1 build/tb520fu-gunyah-watchdog-test
+```
 
 ### launchd 服务策略
 

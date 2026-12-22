@@ -15,6 +15,11 @@ watchdogd 的 arm64e UUID 为 `3258367C-791C-38D8-89C8-B5DE978B556E`。`0x2acc` 
 
 连接后还会执行 PMU 初始化和 selector 0 查询。原生用户客户端检查 root 和 `com.apple.private.iowatchdog.user-access`，原版程序签名包含该权限。PMU 初始化涉及 `IOPMUPrimary` 和 `IODeviceTree:/arm-io/wdt` 的 `no-pmu` 属性。lapis 的发布 ADT 没有该节点。连接测试止于日志分支，未覆盖 PMU 初始化。
 
+`6a7f2ad` 的离线回放进一步核实了以下行为：
+
+- `watchdogd`：`0xb030`（内部经 `dispatch_once` 执行 `0xb19c`）先调用 `os_variant_has_internal_diagnostics("com.apple.watchdogd")`；非内部诊断版本跳过 `-wdt_no_pmu` 与 EDT `no-pmu`，强制按 `IOPropertyMatch: {"IOPMUPrimary": true}` 查找服务并在缺失时触发 `0xc51c`（`BRK 1`），内部诊断版本才识别 `-wdt_no_pmu` 或 EDT `no-pmu`。`lapis_8g9.adt` 与打包内核均无真实 `IOPMUPrimary` 提供者。`0xb0c0` 写入 `IOPMUBootStage=0xfe`，错误仅记日志不崩溃。`0x2bd8`（selector 0 `kIOWatchdogDaemonCheckEnabled`）返回 0 时走 `0x5ca8 -> 0xb0c0 -> sleep(2) -> exit(0)`；`0x2c90`（selector 1 `kIOWatchdogDaemonCheckin`）向内核续期 90 秒截止时间。
+- 内核 `IOWatchdog`：`newUserClient` 强制 `type==1`、单客户端独占、`root` 与 `com.apple.private.iowatchdog.user-access`；`userspaceCheckin` 写 90 秒截止时间；`checkWatchdog` 仅在超时且未禁用/未 defang 时触发超时分支；`IOWatchdog::stop` 分派槽 273。
+
 ## 上游实现
 
 [limingerf 58abced](https://github.com/limingerf/UniXNU-tb710fu/blob/58abced63c1b03c2fe5bbbafe2eabfa22ed2621d/package/Tb710fuWatchdog.cpp) 从元类地址计算 slide，手动构造 IOWatchdog，调用三参数 start，再注册服务。五处符号地址与 276 个虚表签名区分值均与 lapis 构建一致。对照 AppleARMWatchdogTimer 的虚表可以确定三个纯虚函数的职责。
@@ -42,6 +47,15 @@ watchdogd 的 arm64e UUID 为 `3258367C-791C-38D8-89C8-B5DE978B556E`。`0x2acc` 
 | 设置超时时间 | `0x86000008` | `0xffff` | 毫秒 |
 
 [Linux Gunyah 驱动提案](https://lkml.iu.edu/2509.0/05544.html) 的功能号和控制位与原厂模块一致。原厂驱动分别设置预警与超时时间。预警和超时测试使用的数值是模拟输入。
+
+`6a7f2ad` 的 ELF64 重定位回放补充了原厂模块细节：
+
+- `gh_virt_wdt.ko`：13 项 `hret -> Linux errno` 映射为 `0->0`、`-1/-2->-95`、`10->-12`、`30/50..54->-13`、`31/32->-16`、`40/41/60/61->-5`、其余 `->-22`；状态位解码为 `X1[0]` 启用、`X1[31]` 过期、`X2` 距上次喂狗时间；具备重复启停状态守卫。
+- `qcom_wdt_core.ko`：`qcom_wdt_register` 硬编码 `pet_time=9360 ms`、`bark_time=11000 ms`、`bite_time=bark+3000 ms=14000 ms`、`wakeup_irq_enable=1`；初始化顺序 `set_bark(11000) -> set_bite(14000) -> enable(3) -> reset`，`enable` 失败回滚清理；`PM_SUSPEND_MEM (3)` 挂起顺序 `reset -> disable(2)`，恢复顺序 `set_bark(11000) -> set_bite(14000) -> enable(3) -> reset`；`panic_timeout=0` 关闭、`>0` 续期并设为 `timeout*1000+10000 ms`。
+
+## 可选 Gunyah 后端（默认关闭）
+
+`f0a8577` 在 `package/Tb710fuWatchdog/{GunyahWatchdogCore.h,Tb710fuWatchdog.cpp}` 新增默认关闭的 Gunyah 后端（需显式 `tb710fu-gh-wdt=1`）：先只读探测 `0x86000006` 失败即回退，不伪造 `IOPMUPrimary`，用户态超期拒喂，并接入 `prepareStandby`/`restoreStandby` 与 `boardHaltRestart` 关机/重启关闭。实机缺口仍为：本启动链 Gunyah SMC 可达性与启动时所有权尚未实测；lapis 缺少真实 `IOPMUPrimary` 提供者。
 
 ## 验证边界
 
