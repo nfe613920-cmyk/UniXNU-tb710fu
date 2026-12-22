@@ -2,6 +2,8 @@
 
 ## RELEASE04 之后 · 账户服务与启动时间
 
+- selector 43 复用 [OnePlus 用户钥匙包](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/111362e0bb7c404b2d177937cc21308628916277) 的权限和锁定检查，支持会话及本人钥匙包的对称引用密钥，保留设备钥匙包格式。
+- 区分引用密钥拒绝原因。新增账户服务日志过滤器及脱敏回归测试。
 - 参考 [AppleKeyStoreState 5b99277](https://github.com/UniXNU/AppleKeyStoreState/commit/5b99277a106ebd9b6fbf2af4009fdd4bbcab8fb3) 支持 selector 31 的系统钥匙串和无参数配置查询，保留现有锁屏宽限期与写入权限。
 - 移植 [AppleKeyStoreState f08daaa](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的 selector 43 对称引用密钥实现和主机用例，覆盖设备钥匙包上 class 10 的数据加解密，沿用本机钥匙串权限。
 - 参考 [OnePlus eafb14c](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/eafb14c8c472b68987cfedef5d3aa38cdf8a05de) 持久化服务禁用项。保留 SIP 和现有禁用记录，分别报告强制启用、仍加载、缺席和查询失败。

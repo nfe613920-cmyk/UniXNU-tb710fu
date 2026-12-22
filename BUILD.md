@@ -90,10 +90,20 @@ python3 -B tools/check_lapis_boot_services.py "$dest"
 
 ### 软件钥匙串
 
-主机需有 C++17、OpenSSL 开发库、ASan 和 UBSan。使用包含 OnePlus 提交 `190aa67` 的本地 Git 仓库，运行其 platform-keystore 测试。测试使用本地驱动。selector 31 覆盖无参数读取、系统钥匙串句柄 -6、相邻保留句柄和写入限制。selector 43 在设备钥匙包上启用 UniXNU 对称引用密钥。测试覆盖 class 10、bag -3 的创建、加密、解密、包装、组合操作、ACL 和损坏数据拒绝。另用 26C5035r 的 ctkd 权限集合检查描述符输入输出、输出容量和非对称请求。主机测试使用模拟客户端，不运行 CryptoTokenKit。
+主机需有 C++17、OpenSSL 开发库、ASan 和 UBSan。使用包含 OnePlus 提交 `190aa67` 的本地 Git 仓库，运行其 platform-keystore 测试。测试使用本地驱动。selector 31 覆盖无参数读取、系统钥匙串句柄 -6、相邻保留句柄和写入限制。selector 43 支持设备、会话和本人用户钥匙包的对称引用密钥。测试覆盖 class 10、bag -3 的创建、加密、解密、包装、组合操作、ACL 和损坏数据拒绝。另用 26C5035r 的 ctkd 权限集合检查描述符输入输出、输出容量和非对称请求。用户钥匙包覆盖 -2 与 -501 互通、跨用户和跨设备域拒绝、锁定拒绝、重载后解密。主机测试使用模拟客户端，不运行 CryptoTokenKit 或 Security.framework。
 
 ```bash
 python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream/onepluspad-2pro-macos"
+```
+
+### 账户服务日志判读
+
+候选内核仅在首次遇到每类拒绝时输出固定的 `AppleKeyStore: selector 43 refused` 原因。类别包括钥匙包不可用、非对称创建请求、无效 DER 请求和不支持的操作或密钥对象。该日志不含原始请求、密钥、UID 或账户信息。它只说明本次启动中出现过该类请求，无法单独归因到某次认证。
+
+`tools/lapis_account_events.awk` 读取 macOS `log show --style compact --info` 的标准输入。采样时在来源端过滤，仅保留日期、时间、进程和固定事件类别。主机回归使用合成日志。
+
+```bash
+python3 -B tests/lapis_account_events.py
 ```
 
 ### launchd 服务策略

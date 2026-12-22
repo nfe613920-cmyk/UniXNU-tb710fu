@@ -18,7 +18,9 @@
 
 `23b2efd` 在 07:44:14 记录了七次 PasswordBreachAgent 探测条目创建失败。secd 的 SecCritical、item 和 SecError 各七条，均指向 `aks_ref_key: e00002c7` 加密失败（class 10、bag -3）。系统设置在 07:45:07 返回 `-20970`，同秒 ctkd 记录 `-536870201`，akd 记录 `-26275`。日志未包含密钥类型，无法确认两条调用链使用同一种密钥。
 
-本分支采用 [UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的软件对称引用密钥，限设备钥匙包 0 和 -3。软件密钥依赖现有设备标识，不具备硬件隔离。用户钥匙包、非对称引用密钥、硬件证明及需要生物识别的 ACL 不受支持。主机通过对称操作测试，实机 `-25291`、CryptoTokenKit `-26275` 和账户登录结果仍待确认。
+`4126630` 的启动日志中，ctkd 为 akd 生成 SEP 密钥时记录 38 条 `0xe00002c7`，akd 同期有 38 条引用密钥创建失败记录（`-26275`）。参数和 ACL 被隐去，无法判断请求的钥匙包和密钥类型。PasswordBreachAgent 于 08:02:19.488 调用 SecItemAdd，08:02:19.564 报告 SecItemCopyMatching 返回 `-50`（errSecParam），随后未能创建 password bag。日志没有查询字典或 SecItemAdd 返回值。该轮没有复现 `secd -25291`。
+
+[UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的对称引用密钥现可使用设备钥匙包 0、-3，以及已解锁的会话 -2 和本人 -UID。软件密钥不具备硬件隔离。非对称引用密钥、硬件证明及需要生物识别的 ACL 不受支持。尚无实机证据表明用户钥匙包支持能消除 SEP 生成错误或查询参数错误。
 
 ### 认证服务与 Cryptex
 
@@ -28,7 +30,15 @@
 
 `23b2efd` 的 launchd 运行域和磁盘禁用表均包含三个目标，但 07:43:06 至 07:43:42，mobileactivationd 启动次数从 5 增至 8，watchdogd 从 5 增至 9，cryptexd 从 7 增至 10。SIP 拒绝后两者的 bootout（错误 150）。mobileactivationd 带有 force-enabled 属性，禁用后仍由 Mach IPC 触发。
 
-当前策略保留系统启动约束和 SIP，通过 launchctl 维护持久禁用项。下一次启动时是否跳过导入仍待确认。强制启用的任务可能继续运行。XNU 补丁 0015 只防止 watchdogd 退出引发 panic。
+`4126630` 重启前后的禁用项均存在。07:57:35 至 08:04:23 三个服务仍在反复启动。下表的启动条件来自 26C5035r 系统卷中的 LaunchDaemons 配置，次数为同一启动会话的两次快照。
+
+| 服务 | 启动次数 | 触发条件 | 最后退出记录 |
+|---|---|---|---|
+| mobileactivationd | 4 → 16 | Mach 服务和周期活动。曾捕获 `because ipc (mach)`，运行域标为 force-enabled | SIGTRAP |
+| watchdogd | 4 → 16 | 异常退出后 KeepAlive 重启，另有 IOWatchdog 匹配和 Mach 服务 | SIGTRAP |
+| security.cryptexd | 6 → 16 | `/private/var/run/com.apple.security.cryptexd/init` 缺失时保活，另有 Mach 服务 | OS_REASON_LIBSYSTEM |
+
+本机内核已集成 Hardware 卷 firmlink。上游记录的 OIC 校验失败、看门狗后端缺失和 Cryptex graft 不匹配是待核实的原因。现有退出记录没有断言位置、调用栈或 libsystem 子码。上游 watchdogd 模拟器限定的二进制与本版不同。保留 SIP 和启动约束，XNU 补丁 0015 仅防止 watchdogd 退出引发 panic。
 
 ## NVRAM 持久化范围
 
