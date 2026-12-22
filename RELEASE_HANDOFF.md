@@ -1,5 +1,29 @@
 # TB520FU UniXNU 发布交接
 
+## TB520FU 当前进度 · 26C5035r 看门狗
+
+工作分支为 `fix/apple-account-device-identity`。**watchdogd 仍会因找不到 IOWatchdog 退出。** 本轮完成了原厂接口核对和离线回归，运行时代码与 `eca093a` 相同，保留 0015、SIP、启动约束和只读挂载。历史发布记录中的构建目录、参数和实机结果仅适用于对应版本。
+
+| 用途 | 构建提交 | 本机目录 |
+|---|---|---|
+| 最新主机回归 | `771c9b9dc9651ce49150d65be5231a9c46e20482` | `out/release01-0qYXzRvZ/` |
+| Preboot 修复候选 | `eca093a` | `out/release01-HzGayC5V/` |
+| 最后实机验证 | `58914fc` | `out/release01-gJOTGO9Y/`，实机日志在 `device/` |
+
+### 最新主机构建
+
+- 运行内核对应的未剥离 Mach-O UUID 为 `56F6A8B1-8386-3075-9CA2-470AC8DD8F52`。GPU 插件 CDHash 为 `b29b019eb8c9e5bed92bc4f94c35ac0ded24b03b`，HAL CDHash 为 `4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。各构建的 GPU 插件与信任缓存按目录配套。
+- `images/tb520fu-xnu-release01.img` 为临时启动镜像（66,502,656 字节）。同目录包含 `payload.fat`、`boot.img`、`vendor_boot.img`。编译记录在 `build.log`，打包与启动模拟记录在 `pack.log`。
+- 已通过 Block ABI、内核压缩回读、FAT、临时镜像、持久化镜像及 AVB、BootShim 10/10、身份和 ADT、启动策略、时钟及 Preboot 回归。AppleKeyStore、ASan、UBSan 和脱敏日志测试通过。没有本轮实机结果。
+
+### watchdogd 证据和下一步
+
+`771c9b9` 覆盖原版 watchdogd 的四条连接分支。`5cc1343` 验证原厂设备树、模块加载顺序和六处 SMC 调用参数。`85d0229` 对最新打包内核核对了 5 个符号、276 个虚表区分值及三个硬件方法槽，并执行了 `wdt=-1` 分支。后两项测试使用构建目录外的工作分支版本。复现命令见 [BUILD.md](BUILD.md#watchdogd-离线回归)，接口分析见 [看门狗文档](docs/lapis-watchdog.md)。
+
+只读交叉复核确认启动策略和 0015 仅处理任务禁用与关键进程退出。limingerf 的 ABI 匹配，三个硬件方法为空。lapis 的 Android 内核经 Gunyah 请求计时，SMC 调用前的参数已经过主机回放，固件返回值、计时器归属及休眠期间行为尚无本启动链的实测证据。
+
+下一步优先核对原厂 qcom_wdt_core 的超时单位、预警中断、错误返回和 suspend/resume 顺序，再核对原生 checkWatchdog、userspaceCheckin 与续期调用的关系。现有 gStandbyBoard 未设置 tick。另需验证连接后的 PMU 初始化、用户客户端权限及 selector 0。账户、激活和服务退出证据见 [KNOWN_ISSUES.md](KNOWN_ISSUES.md#launchd-服务重启)。
+
 ## RELEASE04 之后 · Preboot 状态目录候选
 
 `fix/apple-account-device-identity` 的内核源码为 `eca093a3125fb6ba77e4dadd146dea59a88ac762`，包含 0058、0059。构建目录为 `out/release01-HzGayC5V/`，镜像位于 `images/`。实机基线仍为 `58914fc`。
