@@ -1,0 +1,240 @@
+diff --git a/cpp/pm4-a740/include/pm4_a740/ubwc_a740.h b/cpp/pm4-a740/include/pm4_a740/ubwc_a740.h
+index bd3457e..0b07c4e 100644
+--- a/cpp/pm4-a740/include/pm4_a740/ubwc_a740.h
++++ b/cpp/pm4-a740/include/pm4_a740/ubwc_a740.h
+@@ -27,7 +27,8 @@ extern "C" {
+ #define NM_A740_UBWC_FLAG_HEIGHT_ALIGN   UINT32_C(16)
+ #define NM_A740_UBWC_FLAG_MIP_H_ALIGN    UINT32_C(64)
+ #define NM_A740_UBWC_FLAG_PLANE_ALIGN    UINT32_C(4096)
+-#define NM_A740_UBWC_UNCOMPRESSED_BYTE   UINT8_C(0xFF)
++#define NM_A740_UBWC_UNCOMPRESSED_BYTE   UINT8_C(0x1F)
++#define NM_A740_UBWC_UNCOMPRESSED_U32    UINT32_C(0x1F1F1F1F)
+ #define NM_A740_UBWC_MAX_MIP_LEVELS      UINT32_C(15)
+ 
+ typedef struct NmA740Ubwc4Layout {
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 23351d1..501145c 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -14562,7 +14562,7 @@ static void nm_v2_buffer_register_child_view(NMV2Buffer *buf, uint64_t viewTok)
+                         nm_v2_resource_set_sample_count(dev, info.token_id, sampleCount);
+                     }
+                     if (_layout == NM_LAYOUT_UBWC_4) {
+-                        // Preserve UBWC 4.0 0xFF flag-plane initialization (NEVER memset(0) over UBWC flags!).
++                        // Preserve UBWC 4.0 0x1F flag-plane initialization (NEVER memset(0) over UBWC flags!).
+                         rc = nm_v2_resource_reset_ubwc_flags(dev, info.token_id, info.token_generation,
+                                                              info.token_kind, info.token_flags,
+                                                              w, h, fmt, sampleCount, bpr);
+@@ -39193,7 +39193,7 @@ static void nm_v2_log_nil_tex(const char *method, const char *reason,
+                     : ubwc.total_bo_bytes;
+                 memset(info.cpu_ptr, 0, (size_t)zeroBytes);
+             }
+-            // #910 invariant: Re-init UBWC 4.0 flag plane to 0xFF before reusing a pooled UBWC BO!
++            // #910 invariant: Re-init UBWC 4.0 flag plane to 0x1F before reusing a pooled UBWC BO!
+             if (nm_v2_resource_reset_ubwc_flags(st->_dev, info.token_id, info.token_generation,
+                                                 info.token_kind, info.token_flags,
+                                                 (uint32_t)desc.width, (uint32_t)desc.height, fmt,
+diff --git a/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h b/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
+index 1986572..fdf8404 100644
+--- a/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
++++ b/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
+@@ -791,7 +791,7 @@ int32_t nm_v2_batch_bind_render_pipeline_full_ext2_sds(NmV2CommandBatch *batch,
+                                                        uint64_t sds_bo_id, uint32_t sds_bo_gen,
+                                                        uint16_t sds_bo_kind, uint16_t sds_bo_flags);
+ 
+-/* nm04a: Re-init UBWC 4.0 flag plane (0xFF uncompressed) on pooled UBWC texture reuse. */
++/* nm04a: Re-init UBWC 4.0 flag plane (0x1F uncompressed) on pooled UBWC texture reuse. */
+ int32_t nm_v2_resource_reset_ubwc_flags(NmV2Device *dev,
+                                         uint64_t token_id, uint32_t token_gen,
+                                         uint16_t token_kind, uint16_t token_flags,
+diff --git a/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm b/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+index ed8cf70..1389167 100644
+--- a/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
++++ b/objc/NativeAdrenoMetalV2/tests/nmv2_objc_runtime_test.mm
+@@ -2692,7 +2692,7 @@ static void test_r4_purgeable_memory_chrome_and_gl_apis(id<MTLDevice> dev) {
+     [dShared replaceRegion:MTLRegionMake2D(20, 0, 16, 16) mipmapLevel:0 withBytes:depthPixels.data() bytesPerRow:16 * 4];
+     [dShared replaceRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0 withBytes:depthPixels.data() bytesPerRow:4];
+ 
+-    // 8. r4-fix1 MUST-FIX #5: UBWC 4.0 Private texture (>64 KiB so standalone UBWC4) purge/restore preserves NM_LAYOUT_UBWC_4 (2) & 0xFF flags.
++    // 8. r4-fix1 MUST-FIX #5: UBWC 4.0 Private texture (>64 KiB so standalone UBWC4) purge/restore preserves NM_LAYOUT_UBWC_4 (2) & 0x1F flags.
+     {
+         MTLTextureDescriptor *uDesc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                                          width:256 height:256 mipmapped:NO];
+diff --git a/rust/backend-xnu-adreno/src/lib.rs b/rust/backend-xnu-adreno/src/lib.rs
+index b571195..32a05a7 100644
+--- a/rust/backend-xnu-adreno/src/lib.rs
++++ b/rust/backend-xnu-adreno/src/lib.rs
+@@ -1533,7 +1533,7 @@ impl<T: XnuAdrenoTransport> XnuAdrenoBackend<T> {
+         }
+     }
+ 
+-    /// Re-initialize an owned UBWC 4.0 texture BO's flag plane to `0xFF` (all uncompressed blocks)
++    /// Re-initialize an owned UBWC 4.0 texture BO's flag plane to `0x1F` (all uncompressed blocks)
+     /// when recycling a pooled UBWC texture BO (`nm04a` 64K..2M BO pool invariant).
+     pub fn reset_ubwc_flag_plane(
+         &mut self,
+@@ -1595,7 +1595,7 @@ impl<T: XnuAdrenoTransport> XnuAdrenoBackend<T> {
+     }
+ 
+     /// Initialize the UBWC 4.0 flag plane of a sub-allocated owned heap BO slice at
+-    /// `byte_offset` to `0xFF` (uncompressed), cleaning CPU dcache when owned BOs are not
++    /// `byte_offset` to `0x1F` (uncompressed), cleaning CPU dcache when owned BOs are not
+     /// hardware I/O coherent. Writes strictly the flag plane inside
+     /// `[byte_offset, byte_offset + size_bytes)` and leaves adjacent/pixel bytes intact.
+     pub fn init_ubwc_flag_plane_at_offset(
+@@ -3984,7 +3984,7 @@ pub struct PreparedOwnedBoAllocOutcome {
+ unsafe impl Send for PreparedOwnedBoAllocOutcome {}
+ 
+ /// Step 2 of unlocked owned-BO allocation (macOS Tunnel mode): executes `BO_ALLOC`, `BO_CPU_MAP`,
+-/// `IOConnectMapMemory64`, UBWC 4.0 flag-plane init (0xFF), and `BO_MAP` directly on `(connect, selector)`
++/// `IOConnectMapMemory64`, UBWC 4.0 flag-plane init (0x1F), and `BO_MAP` directly on `(connect, selector)`
+ /// WITHOUT holding `DeviceInner`, preventing 1-14 ms streaming-thread lock stalls on GPU submit threads.
+ #[cfg(any(target_os = "macos", target_os = "ios"))]
+ pub fn execute_prepared_owned_alloc_tunnel_raw(
+@@ -4813,7 +4813,7 @@ impl<T: XnuAdrenoTransport> GpuBackendPrimitives for XnuAdrenoBackend<T> {
+                     ));
+                 }
+                 if let Some(u) = ubwc_layout {
+-                    // Initialize UBWC 4.0 flag plane to 0xFF (all uncompressed blocks) so even an
++                    // Initialize UBWC 4.0 flag plane to 0x1F (all uncompressed blocks) so even an
+                     // uncleared texture never decodes stale metadata garbage.
+                     let flag_len = (u.flag_total_bytes as usize).min(aligned_sz as usize);
+                     if !ptr.is_null() && flag_len > 0 {
+@@ -6434,12 +6434,16 @@ mod tests {
+             .unwrap();
+         let first_flag = unsafe { *ptr };
+         let last_flag = unsafe { *ptr.add(4095) };
+-        assert_eq!(first_flag, 0xFF, "UBWC4 flag plane must reset to 0xFF uncompressed sentinel");
+-        assert_eq!(last_flag, 0xFF);
++        assert_eq!(
++            first_flag,
++            metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE,
++            "UBWC4 flag plane must reset to 0x1F uncompressed sentinel"
++        );
++        assert_eq!(last_flag, metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE);
+         backend.free_bo(bo.token).unwrap();
+     }
+ 
+-    /// A recycled UBWC4 texture must look exactly like a freshly allocated one (flag plane 0xFF,
++    /// A recycled UBWC4 texture must look exactly like a freshly allocated one (flag plane 0x1F,
+     /// compressed pixel area zeroed), so the previous owner's compressed stream is never decoded as
+     /// raw pixels by the new owner.
+     #[test]
+@@ -6476,7 +6480,12 @@ mod tests {
+             .reset_ubwc_flag_plane(bo.token, 256, 256, PixelFormat::Bgra8Unorm as u16, 1, 256 * 4)
+             .unwrap();
+         let bytes = unsafe { core::slice::from_raw_parts(ptr, total) };
+-        assert!(bytes[..flag_len].iter().all(|&b| b == 0xFF), "flag plane must be 0xFF");
++        assert!(
++            bytes[..flag_len]
++                .iter()
++                .all(|&b| b == metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE),
++            "flag plane must be 0x1F"
++        );
+         assert!(
+             bytes[flag_len..].iter().all(|&b| b == 0),
+             "compressed pixel area must be zeroed like a fresh owned BO"
+@@ -6531,8 +6540,10 @@ mod tests {
+         let flag_len = u.flag_total_bytes as usize;
+         assert!(bytes[..off].iter().all(|&b| b == 0x3C), "bytes before slice untouched");
+         assert!(
+-            bytes[off..off + flag_len].iter().all(|&b| b == 0xFF),
+-            "subrange UBWC flag plane must be 0xFF"
++            bytes[off..off + flag_len]
++                .iter()
++                .all(|&b| b == metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE),
++            "subrange UBWC flag plane must be 0x1F"
+         );
+         assert!(
+             bytes[off + flag_len..].iter().all(|&b| b == 0x3C),
+diff --git a/rust/metal-plan/src/batch_builder.rs b/rust/metal-plan/src/batch_builder.rs
+index 2aff73d..a24f943 100644
+--- a/rust/metal-plan/src/batch_builder.rs
++++ b/rust/metal-plan/src/batch_builder.rs
+@@ -4581,7 +4581,13 @@ impl CommandPlan {
+                     resource_count: 1,
+                     payload_offset: 0,
+                     payload_bytes: 0,
+-                    inline_args: [tgt.flag_va, tgt.flag_bytes, 0xFFFF_FFFFu64, 0, 0],
++                    inline_args: [
++                        tgt.flag_va,
++                        tgt.flag_bytes,
++                        u64::from(crate::layout::ADRENO740_UBWC_UNCOMPRESSED_U32),
++                        0,
++                        0,
++                    ],
+                 });
+                 relocs.push(NmRelocEntry {
+                     command_index: fill_cmd_idx,
+@@ -13064,7 +13070,7 @@ mod occlusion_query_tests {
+         let fill_pos = cmds1.iter().position(|c| {
+             c.opcode == CommandOpcode::BlitFillBuffer as u16
+                 && c.inline_args[1] == u128.flag_total_bytes
+-                && c.inline_args[2] == 0xFFFF_FFFF
++                && c.inline_args[2] == u64::from(crate::layout::ADRENO740_UBWC_UNCOMPRESSED_U32)
+         });
+         let clr_pos = cmds1
+             .iter()
+@@ -13144,7 +13150,7 @@ mod occlusion_query_tests {
+         assert!(cmds3.iter().any(|c| {
+             c.opcode == CommandOpcode::BlitFillBuffer as u16
+                 && c.inline_args[1] == u_odd.flag_total_bytes
+-                && c.inline_args[2] == 0xFFFF_FFFF
++                && c.inline_args[2] == u64::from(crate::layout::ADRENO740_UBWC_UNCOMPRESSED_U32)
+         }));
+         assert!(!cmds3
+             .iter()
+diff --git a/rust/metal-plan/src/layout.rs b/rust/metal-plan/src/layout.rs
+index 5889cc0..a5be5f6 100644
+--- a/rust/metal-plan/src/layout.rs
++++ b/rust/metal-plan/src/layout.rs
+@@ -36,7 +36,13 @@ pub const ADRENO740_UBWC_BASE_ALIGN: u64 = 4096;
+ pub const ADRENO740_UBWC_FLAG_PITCH_ALIGN: u32 = 64;
+ pub const ADRENO740_UBWC_FLAG_HEIGHT_ALIGN: u32 = 16;
+ pub const ADRENO740_UBWC_FLAG_PLANE_ALIGN: u64 = 4096;
+-pub const ADRENO740_UBWC_UNCOMPRESSED_BYTE: u8 = 0xFF;
++/// UBWC 4.0 uncompressed block sentinel byte (`0x1F`, bits[4:0]=0x1F, bits[7:5]=0).
++/// Verified on real Adreno 750 silicon across all 17 UBWC 4.0 color/depth formats:
++/// hardware itself emits `0x1F` for incompressible blocks, whereas `0xFF` (bits[7:5]=0b111)
++/// corrupts 13/17 formats (`RGBA16F`, `RG11B10F`, `RG16F`, `R32F`, `RG32F`, `RGBA32F`,
++/// `Depth32F`, `RG8`, `R16*`, `RGBA16*`, `RGBA32*`) by triggering undefined compressed modes.
++pub const ADRENO740_UBWC_UNCOMPRESSED_BYTE: u8 = 0x1F;
++pub const ADRENO740_UBWC_UNCOMPRESSED_U32: u32 = 0x1F1F_1F1F;
+ 
+ /// Bit-exact Rust mirror of `NmA740Ubwc4Layout` (`cpp/pm4-a740/include/pm4_a740/ubwc_a740.h`).
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+diff --git a/rust/native-metal-v2-ffi/src/lib.rs b/rust/native-metal-v2-ffi/src/lib.rs
+index 0026882..9eafca8 100644
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -13489,7 +13489,7 @@ mod tests {
+         let flag_slice = unsafe {
+             core::slice::from_raw_parts(rt_ubwc.cpu_ptr.cast::<u8>(), ubwc_c.flag_total_bytes as usize)
+         };
+-        assert!(flag_slice.iter().all(|&b| b == 0xFF));
++        assert!(flag_slice.iter().all(|&b| b == metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE));
+ 
+         // Verify capability flags: UBWC_APPROVED_BY_BACKEND + GMEM_APPROVED_BY_BACKEND, NOT SCANOUT_COMPATIBLE
+         {
+@@ -19792,8 +19792,8 @@ mod tests {
+         assert!(!tex1.cpu_ptr.is_null());
+         let f1 = unsafe { core::slice::from_raw_parts(tex1.cpu_ptr.cast::<u8>(), flag_len) };
+         assert!(
+-            f1.iter().all(|&b| b == 0xFF),
+-            "fresh heap UBWC_4 allocation must initialize flag plane to 0xFF"
++            f1.iter().all(|&b| b == metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE),
++            "fresh heap UBWC_4 allocation must initialize flag plane to 0x1F"
+         );
+ 
+         // 2. Overlapping placement-heap allocation while tex1 is STILL live must NOT overwrite tex1's bytes.
+@@ -19859,8 +19859,8 @@ mod tests {
+         );
+         let f3 = unsafe { core::slice::from_raw_parts(tex3.cpu_ptr.cast::<u8>(), flag_len) };
+         assert!(
+-            f3.iter().all(|&b| b == 0xFF),
+-            "retired/non-overlapping heap UBWC_4 allocation must re-initialize flag plane to 0xFF"
++            f3.iter().all(|&b| b == metal_plan::ADRENO740_UBWC_UNCOMPRESSED_BYTE),
++            "retired/non-overlapping heap UBWC_4 allocation must re-initialize flag plane to 0x1F"
+         );
+ 
+         assert_eq!(

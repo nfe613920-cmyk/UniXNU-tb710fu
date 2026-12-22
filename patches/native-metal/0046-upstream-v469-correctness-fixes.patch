@@ -1,0 +1,101 @@
+diff --git a/cpp/air-to-nir/src/ir3_pipeline.cpp b/cpp/air-to-nir/src/ir3_pipeline.cpp
+index 2c57808..c730a4c 100644
+--- a/cpp/air-to-nir/src/ir3_pipeline.cpp
++++ b/cpp/air-to-nir/src/ir3_pipeline.cpp
+@@ -19,9 +19,13 @@ extern "C" {
+ #include "util/half_float.h"
+ #include "util/hash_table.h"
+ /* Weak fallbacks for optional out-of-tree Mesa ir3 tuning hooks so NativeMetal
+- * compiles and links cleanly against stock pinned Mesa as well as patched trees. */
++ * compiles and links cleanly against stock pinned Mesa as well as patched trees.
++ * Return type of ir3_nir_cap_icache_loop_unroll matches Mesa ir3_nir.h (`bool`). */
+ __attribute__((weak)) void ir3_sched_set_tight_sy_cap(int cap) { (void)cap; }
+-__attribute__((weak)) void ir3_nir_cap_icache_loop_unroll(nir_shader *nir) { (void)nir; }
++__attribute__((weak)) bool ir3_nir_cap_icache_loop_unroll(nir_shader *nir) {
++    (void)nir;
++    return false;
++}
+ }
+ #endif
+ 
+diff --git a/cpp/pm4-a740/src/ib_writer.cpp b/cpp/pm4-a740/src/ib_writer.cpp
+index b32904b..aaee671 100644
+--- a/cpp/pm4-a740/src/ib_writer.cpp
++++ b/cpp/pm4-a740/src/ib_writer.cpp
+@@ -898,6 +898,7 @@ NmEmitStatus IbWriter::emit_context_reg_bunch(const std::pair<uint32_t, uint32_t
+         *dst++ = reg_vals[i].second;
+     }
+     seg.word_count += total_dwords;
++    last_pkt_was_wfi_ = false;
+     return NM_EMIT_OK;
+ }
+ 
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index eb2da57..71e2987 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -21641,20 +21641,28 @@ static NSError *nm_make_library_error(MTLLibraryError code, NSString *msg) {
+ - (id<MTLFunction>)newFunctionWithName:(NSString *)functionName {
+     // Contract 7 strict honesty: NEVER fabricate dummy functions (#179.4).
+     if (!functionName) return nil;
+-    NMV2Function *proto = _functions[functionName];
+-    if (!proto) {
+-        id appleLib = nil;
+-        NMV2_LOCK_RAW(_appleLibLock) { appleLib = _appleLibrary; }
+-        if (appleLib && [appleLib respondsToSelector:@selector(newFunctionWithName:)]) {
+-            id appleFn = ((id (*)(id, SEL, NSString *))objc_msgSend)(
+-                appleLib, @selector(newFunctionWithName:), functionName);
+-            const SEL wrapSel = sel_registerName("_nmV2WrapAppleFunction:functionType:sourceName:");
+-            if (appleFn && [_device respondsToSelector:wrapSel]) {
+-                id<MTLFunction> wrapped = ((id (*)(id, SEL, id, MTLFunctionType, const char *))objc_msgSend)(
+-                    _device, wrapSel, appleFn, (MTLFunctionType)0, "NMV2Library.newFunctionWithName:");
+-                if ([wrapped isKindOfClass:[NMV2Function class]]) {
+-                    proto = (NMV2Function *)wrapped;
+-                    _functions[functionName] = proto;
++    NMV2Function *proto = nil;
++    id appleLib = nil;
++    NMV2_LOCK_RAW(_appleLibLock) {
++        proto = _functions[functionName];
++        if (!proto) appleLib = _appleLibrary;
++    }
++    if (!proto && appleLib && [appleLib respondsToSelector:@selector(newFunctionWithName:)]) {
++        id appleFn = ((id (*)(id, SEL, NSString *))objc_msgSend)(
++            appleLib, @selector(newFunctionWithName:), functionName);
++        const SEL wrapSel = sel_registerName("_nmV2WrapAppleFunction:functionType:sourceName:");
++        if (appleFn && [_device respondsToSelector:wrapSel]) {
++            id<MTLFunction> wrapped = ((id (*)(id, SEL, id, MTLFunctionType, const char *))objc_msgSend)(
++                _device, wrapSel, appleFn, (MTLFunctionType)0, "NMV2Library.newFunctionWithName:");
++            if ([wrapped isKindOfClass:[NMV2Function class]]) {
++                NMV2_LOCK_RAW(_appleLibLock) {
++                    NMV2Function *existing = _functions[functionName];
++                    if (existing) {
++                        proto = existing;
++                    } else {
++                        proto = (NMV2Function *)wrapped;
++                        _functions[functionName] = proto;
++                    }
+                 }
+             }
+         }
+@@ -21687,7 +21695,10 @@ static NSError *nm_make_library_error(MTLLibraryError code, NSString *msg) {
+         if (error) *error = nm_make_library_error(MTLLibraryErrorFunctionNotFound, @"functionName is nil");
+         return nil;
+     }
+-    NMV2Function *proto = _functions[functionName];
++    NMV2Function *proto = nil;
++    NMV2_LOCK_RAW(_appleLibLock) {
++        proto = _functions[functionName];
++    }
+     if (!proto) {
+         if (error) {
+             *error = nm_make_library_error(
+@@ -41454,7 +41465,8 @@ static NSData *nm_v2_extract_air_mtlb_data(const uint8_t *bytes, size_t len, NSD
+     }
+     // Unwrap embedded MTLB slice if wrapped in an Apple XPC/OpenCL libraryDataContents container.
+     if (len >= 88u && memcmp(bytes, "MTLB", 4) != 0) {
+-        const size_t scanLimit = (len > 4096u) ? 4096u : (len - 88u);
++        const size_t maxOff = len - 88u;
++        const size_t scanLimit = (maxOff > 4096u) ? 4096u : maxOff;
+         for (size_t off = 4u; off <= scanLimit; ++off) {
+             if (memcmp(bytes + off, "MTLB", 4) == 0) {
+                 const uint8_t *s = bytes + off;

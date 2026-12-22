@@ -1,0 +1,185 @@
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 501145c..eb2da57 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -11915,6 +11915,11 @@ static std::unordered_map<std::string, NMV2ProfAgg> &nm_v2_prof_map(void) {
+     uint32_t _drawsAtCommit;
+     uint32_t _dispatchesAtCommit;
+     BOOL _inRenderPass; // #510: YES while inside an active NMV2RenderCommandEncoder
++    std::atomic<uint32_t> _activeEncoderTotalAtomic;
++    uint32_t _activeRenderEncCount;
++    uint32_t _activeParallelEncCount;
++    BOOL _activeEncoderOwnerValid;
++    pthread_t _activeEncoderOwnerThread;
+     NMV2TransientBO *_gpuUboStageBo; // v410: 64B-bumped GPU-only staging BO for unaligned coherent UBOs
+     uint64_t _gpuUboStageOff;
+     uint32_t _gpuUboStageCacheCount; // v410: per-render-pass dedup of pre-pass CP_MEMCPY UBO slices
+@@ -26887,7 +26892,71 @@ static BOOL nm_v2_cb_desc_arena_slice_fast(
+         }
+     }
+ }
++- (void)_beginActiveRenderEncoder {
++    if (!_waitCond) {
++        _activeEncoderTotalAtomic.fetch_add(1u, std::memory_order_acq_rel);
++        return;
++    }
++    [_waitCond lock];
++    _activeRenderEncCount += 1u;
++    if (_activeParallelEncCount == 0u) {
++        _activeEncoderOwnerThread = pthread_self();
++        _activeEncoderOwnerValid = YES;
++    }
++    _activeEncoderTotalAtomic.store(_activeRenderEncCount + _activeParallelEncCount, std::memory_order_release);
++    [_waitCond unlock];
++}
++- (void)_endActiveRenderEncoder {
++    if (!_waitCond) {
++        _activeEncoderTotalAtomic.fetch_sub(1u, std::memory_order_acq_rel);
++        return;
++    }
++    [_waitCond lock];
++    if (_activeRenderEncCount > 0u) _activeRenderEncCount -= 1u;
++    if (_activeRenderEncCount == 0u) _activeEncoderOwnerValid = NO;
++    const uint32_t total = _activeRenderEncCount + _activeParallelEncCount;
++    _activeEncoderTotalAtomic.store(total, std::memory_order_release);
++    if (total == 0u) [_waitCond broadcast];
++    [_waitCond unlock];
++}
++- (void)_beginActiveParallelEncoder {
++    if (!_waitCond) {
++        _activeEncoderTotalAtomic.fetch_add(1u, std::memory_order_acq_rel);
++        return;
++    }
++    [_waitCond lock];
++    _activeParallelEncCount += 1u;
++    _activeEncoderTotalAtomic.store(_activeRenderEncCount + _activeParallelEncCount, std::memory_order_release);
++    [_waitCond unlock];
++}
++- (void)_endActiveParallelEncoder {
++    if (!_waitCond) {
++        _activeEncoderTotalAtomic.fetch_sub(1u, std::memory_order_acq_rel);
++        return;
++    }
++    [_waitCond lock];
++    if (_activeParallelEncCount > 0u) _activeParallelEncCount -= 1u;
++    const uint32_t total = _activeRenderEncCount + _activeParallelEncCount;
++    _activeEncoderTotalAtomic.store(total, std::memory_order_release);
++    if (total == 0u) [_waitCond broadcast];
++    [_waitCond unlock];
++}
++- (void)_waitForActiveEncodersBeforeCommit {
++    if (__builtin_expect(_activeEncoderTotalAtomic.load(std::memory_order_acquire) == 0u, 1)) return;
++    if (!_waitCond) return;
++    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.25];
++    [_waitCond lock];
++    while (_activeRenderEncCount > 0u || _activeParallelEncCount > 0u) {
++        if (_activeParallelEncCount == 0u && _activeEncoderOwnerValid &&
++            pthread_equal(_activeEncoderOwnerThread, pthread_self())) {
++            break;
++        }
++        if (![_waitCond waitUntilDate:deadline]) break;
++    }
++    [_waitCond unlock];
++}
+ - (void)commit {
++    [self _waitForActiveEncodersBeforeCommit];
+     if (_queue) {
+         static dispatch_once_t inlineCommitOnce;
+         static BOOL inlineCommitEnabled = YES;
+@@ -27041,6 +27110,7 @@ static BOOL nm_v2_cb_desc_arena_slice_fast(
+     [self commit];
+ }
+ - (BOOL)commitAndWaitUntilSubmitted {
++    [self _waitForActiveEncodersBeforeCommit];
+     static const BOOL sWsSyncCaw = []() -> BOOL {
+         const char *e1 = getenv("NM_V2_WS_SYNC_CAW");
+         const char *e2 = getenv("NM_V2_WS_INLINE_COMMIT");
+@@ -27376,6 +27446,7 @@ static inline BOOL nm_v2_concurrent_cs_enabled(void) {
+     penc->_descriptor = [desc copy];
+     penc->_subEncoders = [[NSMutableArray alloc] init];
+     penc->_ended = NO;
++    [self _beginActiveParallelEncoder];
+     return (id<MTLParallelRenderCommandEncoder>)penc;
+ }
+ - (id<MTLParallelRenderCommandEncoder>)sampledParallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor
+@@ -28789,6 +28860,7 @@ static void nm_v2_try_promote_ws_ubwc_texture(NMV2Texture *tex, uint64_t cbKey,
+     }
+     _hasGpuCommands = YES;
+     _inRenderPass = YES;
++    [self _beginActiveRenderEncoder];
+     _gpuUboStageCacheCount = 0u;
+ 
+     NMV2RenderCommandEncoder *enc = [[NMV2RenderCommandEncoder alloc] init];
+@@ -37020,6 +37092,7 @@ regularIndexed:
+     memset(_useMemo, 0, sizeof(_useMemo));
+     if (_cmdBuf) {
+         _cmdBuf->_inRenderPass = NO;
++        [_cmdBuf _endActiveRenderEncoder];
+     }
+     const uint32_t pendingCopyCount = _singleSampleResolveCount;
+     _singleSampleResolveCount = 0u;
+@@ -37844,7 +37917,14 @@ controlPointIndexBufferOffset:(NSUInteger)controlPointIndexBufferOffset
+         desc = _descriptor;
+         cb = _cmdBuf;
+     }
+-    if (!cb || !desc) return;
++    if (!cb || !desc) {
++        if (cb) [cb _endActiveParallelEncoder];
++        return;
++    }
++    struct ParallelEncGuard {
++        NMV2CommandBuffer *cb;
++        ~ParallelEncGuard() { [cb _endActiveParallelEncoder]; }
++    } guard{cb};
+     NMV2RenderCommandEncoder *realEnc = (NMV2RenderCommandEncoder *)[cb renderCommandEncoderWithDescriptor:desc];
+     if (!realEnc) return;
+     NSUInteger idx = 0;
+diff --git a/rust/metal-plan/src/batch_builder.rs b/rust/metal-plan/src/batch_builder.rs
+index a24f943..165a98b 100644
+--- a/rust/metal-plan/src/batch_builder.rs
++++ b/rust/metal-plan/src/batch_builder.rs
+@@ -757,6 +757,11 @@ impl CommandPlan {
+         self.ops.capacity()
+     }
+ 
++    #[inline]
++    pub fn active_pass_id(&self) -> u32 {
++        self.active_pass_id
++    }
++
+     /// Readies a used (frozen or abandoned) plan for the next command buffer, keeping the
+     /// capacity of its op list and side arenas so a pooled plan records without allocating.
+     /// Chip ID and IB limits are kept; everything recorded is dropped.
+diff --git a/rust/native-metal-v2-ffi/src/lib.rs b/rust/native-metal-v2-ffi/src/lib.rs
+index 804c843..a28301e 100644
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -9943,6 +9943,9 @@ fn batch_commit_impl(
+             let Ok(mut p) = b.plan.lock() else {
+                 return NM_V2_ERR_FAULT;
+             };
++            if p.active_pass_id() != 0 {
++                return NM_V2_ERR_PLAN;
++            }
+             core::mem::replace(&mut *p, replacement)
+         };
+ 
+@@ -17875,7 +17878,8 @@ mod tests {
+         nm_v2_batch_destroy(reused);
+         nm_v2_batch_destroy(fresh);
+ 
+-        // 3. A failed freeze still returns the plan; purging drops the pool.
++        // 3. Committing with an open pass rejects without dropping the active pass; closing and
++        //    committing (or failing freeze) returns the plan to the pool; purging drops the pool.
+         let mut open_pass: *mut NmV2CommandBatch = core::ptr::null_mut();
+         assert_eq!(nm_v2_batch_create(dev, &mut open_pass), NM_V2_OK);
+         let mut rp = NmV2RenderPassDesc::default();
+@@ -17889,6 +17893,8 @@ mod tests {
+         rp.colors[0].token_flags = rt.token_flags;
+         assert_eq!(nm_v2_batch_begin_render_pass_mrt_ex(open_pass, &rp, core::ptr::null(), 0, 0), NM_V2_OK);
+         assert_eq!(nm_v2_batch_commit(dev, open_pass, &mut fence), NM_V2_ERR_PLAN);
++        assert_eq!(nm_v2_batch_end_render_pass(open_pass), NM_V2_OK);
++        assert_eq!(nm_v2_batch_commit(dev, open_pass, &mut fence), NM_V2_OK);
+         nm_v2_batch_destroy(open_pass);
+         assert_eq!(pool_len(dev), 1);
+         assert_eq!(nm_v2_device_purge_pools(dev), NM_V2_OK);

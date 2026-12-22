@@ -60,6 +60,9 @@ DEVICE_NATIVE_METAL_PATCHES = (
     "patches/native-metal/0043-objc-prefault-iosurface-before-bo-import.patch",
     "patches/native-metal/lapis-a750-dispatch-tests.patch",
     "patches/native-metal/lapis-direct-dispatch.patch",
+    "patches/native-metal/0044-ubwc-uncompressed-byte-0x1f.patch",
+    "patches/native-metal/0045-preserve-open-pass-and-sync-active-encoders.patch",
+    "patches/native-metal/0046-upstream-v469-correctness-fixes.patch",
 )
 
 DEVICE_MESA_COMPILER_PATCHES = (
