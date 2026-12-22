@@ -1,20 +1,21 @@
 # TB520FU UniXNU 发布交接
 
-## TB520FU 当前进度 · 26C5035r 看门狗
+## TB520FU 当前进度 · 26C5035r 看门狗与上游修复同步
 
-工作分支为 `fix/apple-account-device-identity`。**无本轮实机结果，默认配置下 `watchdogd` 实机重启问题仍在**（剩余阻塞为本启动链 Gunyah SMC 实测所有权与真实 `IOPMUPrimary` 提供者）。`6a7f2ad` 扩展三项离线回归，`f0a8577` 新增默认关闭的可选 Gunyah 后端、待机/关机接线与 ASan/UBSan 测试（新符号已进入最终 `kernel.macho`），保留 0015、SIP、启动约束和只读挂载。历史发布记录中的构建目录、参数和实机结果仅适用于对应版本。
+工作分支为 `fix/apple-account-device-identity`。**无本轮实机结果，默认配置下 `watchdogd` 实机重启问题仍在**（剩余阻塞为本启动链 Gunyah SMC 实测所有权与真实 `IOPMUPrimary` 提供者）。`6a7f2ad` 扩展三项离线回归，`f0a8577` 新增默认关闭的可选 Gunyah 后端、待机/关机接线与 ASan/UBSan 测试，`89819c4` 移植 `UniXNU/SoftwareAES @6940b69c651e760abef49b817b34693a1c0a9140`（`0x89c` FairPlay Streaming、ECB/CTR、可空 IV、AKS 强符号联动与宿主机测试），`3119b69` 移植 `UniXNU/NativeMetal` 的 UBWC 4.0 `0x1F` 哨兵字节同步、活跃编码器同步（PR #87/#88 RAII）及 `2c77683` 四处崩溃/UB 修复。保留 0015、SIP、启动约束和只读挂载。历史发布记录中的构建目录、参数和实机结果仅适用于对应版本。
 
 | 用途 | 构建提交 | 本机目录 |
 |---|---|---|
-| 最新主机构建 | `f0a857791e5b2fe9d04ccc5788fd91c92aecbf69` | `out/release01-Ijyif57b/` |
+| 最新主机构建 | `3119b69514c16f2770be441b418487b62b4dee0c` | `out/release01-frNNdjuM/` |
+| 看门狗后端基线 | `f0a857791e5b2fe9d04ccc5788fd91c92aecbf69` | `out/release01-Ijyif57b/` |
 | Preboot 修复候选 | `eca093a` | `out/release01-HzGayC5V/` |
 | 最后实机验证 | `58914fc` | `out/release01-gJOTGO9Y/`，实机日志在 `device/` |
 
 ### 最新主机构建
 
-- 未剥离运行内核 UUID：`54B898D3-5C74-393D-A2AF-270A9F427F36`。外层 `kernel.macho` SHA-256：`1224bed15f3625fe9f863f7cefe0314e31471f0e1f6dcfc3e827bd7b743f3dd1`（LZMA `24,174,321` B）。GPU 插件 CDHash：`a200be3714388320e4a47bc9066fc2b8c0409110`，HAL CDHash：`4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。
-- 临时镜像 `images/tb520fu-xnu-release01.img`：`66,506,752` 字节；持久化 `boot.img`（`1,437,696` B 载荷）与 `vendor_boot.img`（`89,264,128` B 载荷）均通过 AVB，BootShim 10/10，全部主机回归通过。
-- 已通过 Block ABI、内核压缩回读、FAT、临时镜像、持久化镜像及 AVB、BootShim 10/10、身份和 ADT、启动策略、时钟及 Preboot 回归。AppleKeyStore、ASan、UBSan 和脱敏日志测试通过。**无本轮实机结果，默认配置下 `watchdogd` 实机重启问题仍在**；剩余阻塞为本启动链 Gunyah SMC 实测所有权与真实 `IOPMUPrimary` 提供者。
+- 未剥离运行内核 UUID：`2DF3AE7E-1FA5-37B1-9C94-95817222BE26`。外层 `kernel.macho` UUID：`B2CA9932-BEED-62E1-BC2B-0EE46B32C72D`，SHA-256：`59207b777abae8bf3922bb7129a251c235d6ad0b1a2a3fd6d9604d79229cb853`（LZMA `24,182,304` B）。GPU 插件 CDHash（24 补丁）：`3762a662e96f17d32d1d55d1deb77f49f11bdbf7`（`gpuaddon.bin` `3,324,288` B），HAL CDHash：`4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。
+- 临时镜像 `images/tb520fu-xnu-release01.img`：`66,506,752` 字节；`payload.fat`：`161074/161286` 簇（CRC32 `0x7b2560cb`）；持久化 `boot.img`（`1,437,696` B 载荷）与 `vendor_boot.img`（`89,264,128` B 载荷）均通过 AVB，BootShim 10/10。
+- 已通过 Block ABI、内核压缩回读、FAT、临时镜像、持久化镜像及 AVB、BootShim 10/10、SoftwareAES ASan/UBSan、NativeMetal Rust 单元测试（`metal-plan` 53/53、`backend-xnu-adreno` 23/23、`native-metal-v2-ffi` 39/39）、AppleKeyStore、身份与 ADT、启动策略、时钟、Preboot、脱敏日志、三项看门狗 Unicorn 回放与 Gunyah 状态机 ASan/UBSan 测试。**均仅完成主机验证，待设备接入后统一实机测试**（暂缓移植 `ArmCpu` PSCI 深睡、`Ath12kWifi` AWDL HWDP 及大型 GPU 性能重构直至实机可测）。
 
 ### watchdogd 证据和下一步
 

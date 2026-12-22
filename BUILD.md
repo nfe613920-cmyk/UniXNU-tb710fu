@@ -94,7 +94,10 @@ python3 -B tools/check_lapis_boot_services.py "$dest"
 
 ```bash
 python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream/onepluspad-2pro-macos"
+python3 -B tools/check_lapis_software_aes.py -v
 ```
+
+第二条检查使用 ASan 与 UBSan 编译运行 `package/Tb710fuSoftwareAes.cpp`（来自 `UniXNU/SoftwareAES @6940b69c651e760abef49b817b34693a1c0a9140`），覆盖 CBC/ECB/CTR、可空 IV、`0x899`/`0x89c`/`0x8a4`、AKS 强符号联动、密钥清零与构建锚点契约。
 
 ### 账户服务日志判读
 
