@@ -63,6 +63,7 @@ DEVICE_NATIVE_METAL_PATCHES = (
     "patches/native-metal/0044-ubwc-uncompressed-byte-0x1f.patch",
     "patches/native-metal/0045-preserve-open-pass-and-sync-active-encoders.patch",
     "patches/native-metal/0046-upstream-v469-correctness-fixes.patch",
+    "patches/native-metal/0047-parallel-shader-compilation.patch",
 )
 
 DEVICE_MESA_COMPILER_PATCHES = (
