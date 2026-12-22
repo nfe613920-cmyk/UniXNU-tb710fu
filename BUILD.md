@@ -106,6 +106,18 @@ python3 -B tools/check_lapis_keystore.py "$deps/work/UniXNU-tb520fu/out/upstream
 python3 -B tests/lapis_account_events.py
 ```
 
+### watchdogd 离线回归
+
+使用 BootShim 的 Unicorn 环境、LLVM 工具、lz4 和 cpio。输入为本地 26C5035r 的 watchdogd arm64e 切片、发布项目的 Android 设备备份，以及含 `58abced63c1b03c2fe5bbbafe2eabfa22ed2621d` 的 limingerf/UniXNU-tb710fu Git 仓库。
+
+```bash
+.work/lapis/sim/bin/python -B tools/check_lapis_watchdogd.py out/aks43/watchdogd.arm64e
+.work/lapis/sim/bin/python -B tools/check_lapis_gunyah_watchdog.py "$deps/device-dump"
+.work/lapis/sim/bin/python -B tools/check_lapis_watchdog_kernel.py "$dest" out/upstream/limingerf
+```
+
+三项分别覆盖原版进程的 IOKit 连接分支、原厂模块进入 SMC 前的参数、打包内核 ABI 与默认启动项的监控状态。详见[看门狗分析](docs/lapis-watchdog.md)。
+
 ### launchd 服务策略
 
 发布配置使用 `disable-watchdogd=1` 和 `deny-exec=none`。内核只在系统禁用文件不存在时写入二进制初始表，保留已有的 `/private/var/db/com.apple.xpc.launchd/disabled.plist`。显式传入自定义 `disable-jobs` 仍会用扩展 XML 列表覆盖该文件。

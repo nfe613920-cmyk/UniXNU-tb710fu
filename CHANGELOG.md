@@ -2,6 +2,7 @@
 
 ## RELEASE04 之后 · 账户服务与启动时间
 
+- 新增 [watchdogd 离线回归](docs/lapis-watchdog.md)，覆盖 26C5035r 连接失败位置、IOWatchdog 启动参数和原厂 Gunyah 调用。
 - 在只读挂载 Preboot 前为 cryptexd 预建状态目录。bindfs 对 mkdir 查询已有目标，缺失时仍拒绝创建。
 
 - selector 43 复用 [OnePlus 用户钥匙包](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/111362e0bb7c404b2d177937cc21308628916277) 的权限和锁定检查，支持会话及本人钥匙包的对称引用密钥，保留设备钥匙包格式。
