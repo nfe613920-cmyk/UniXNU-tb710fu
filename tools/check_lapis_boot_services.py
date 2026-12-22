@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the release launchd policy and ArmDTPlatform calendar against the packed kernel."""
+"""Check the Preboot state, launchd policy and ArmDTPlatform calendar against the packed kernel."""
 import datetime
 import lzma
 from pathlib import Path
@@ -9,6 +9,56 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+
+
+def check_preboot(build, board, kernel):
+    xnu, = board.glob('.work/UniXNU/out/*/*/*/tree/.cache/xnu-work/bsd')
+    boot = (xnu / 'kern/kern_exec.c').read_text()
+    state = '/private/var/ngpu/preboot/com.apple.security.cryptexd'
+    assert state.encode() + b'\0' in kernel
+    view = boot[boot.index('native_owner_macos_cryptex_view(proc_t'):].split('\n}', 1)[0]
+    assert view.index('native_gpu_addon_parents(') < view.index(state) < view.index('native_cryptex_os_bind(')
+    assert '.mode = 0705' in view
+    bind = (xnu / 'miscfs/bindfs/bind_vnops.c').read_text()
+    lookup = bind[bind.index('bind_lookup(struct vnop_lookup_args'):].split('\n}', 1)[0]
+    guard = lookup[lookup.index('bool mkdir_lookup'):lookup.index('bind_mp =')]
+    lower = lookup[lookup.index('if (mkdir_lookup)'):lookup.index('vnode_put(ldvp);')]
+    harness = """
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+enum { LOOKUP, CREATE, DELETE, RENAME, OP_MKDIR, OP_OPEN, EJUSTRETURN = -2 };
+struct nameidata { int ni_op; };
+struct componentname { int cn_nameiop; struct nameidata *cn_ndp; };
+static int calls;
+#define VNOP_LOOKUP(d, v, c, ctx) (assert((c)->cn_nameiop == LOOKUP), ++calls, status)
+static int run(int op, int intent, int status) {
+    struct nameidata nd = { intent };
+    struct componentname name = { op, &nd }, *cnp = &name;
+    int error;
+""" + guard + lower + """
+    assert(name.cn_nameiop == op);
+    return error;
+}
+int main(void) {
+    assert(run(CREATE, OP_OPEN, 0) == EROFS);
+    assert(run(DELETE, 0, 0) == EROFS);
+    assert(run(RENAME, 0, 0) == EROFS);
+    assert(calls == 0);
+    assert(run(CREATE, OP_MKDIR, 0) == 0);
+    assert(run(CREATE, OP_MKDIR, ENOENT) == EROFS);
+    assert(run(CREATE, OP_MKDIR, EJUSTRETURN) == EROFS);
+    assert(run(CREATE, OP_MKDIR, EACCES) == EACCES);
+    assert(run(LOOKUP, 0, ENOENT) == ENOENT);
+    assert(calls == 5);
+}
+"""
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        exe = Path(tmp) / 'bind-lookup'
+        subprocess.run(['clang', '-x', 'c', '-', '-o', exe], input=harness, text=True, check=True)
+        subprocess.run([exe], check=True)
+    print('PASS: cryptexd Preboot path and mode, bindfs read-only lookup semantics')
 
 
 def check_writer(build, board, expected):
@@ -152,5 +202,6 @@ if __name__ == '__main__':
     build = Path(sys.argv[1]).resolve()
     board = build / 'work/board'
     kernel = lzma.decompress((build / 'images/kernel.lzma').read_bytes())
+    check_preboot(build, board, kernel)
     check_policy(build, board, kernel)
     check_clock(build, board, kernel)
