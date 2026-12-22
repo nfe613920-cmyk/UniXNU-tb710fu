@@ -336,7 +336,7 @@ extern "C" IOService *native_aes_allocate(void) { return OSTypeAlloc(NativeAES);
     gen_aks.write_bytes((device / 'package/Tb710fuKeyStore.cpp').read_bytes())
 
     (output / 'NativeKeyStoreRefKey.h').write_bytes((device / 'package/NativeKeyStoreRefKey.h').read_bytes())
-    includes = [output, aks_dir, aes_dir, tree / '.cache/xnu-work/osfmk', tree / '.cache/xnu-work/libkern']
+    includes = [output, aks_dir, aes_dir, device / 'package/Tb710fuWatchdog', tree / '.cache/xnu-work/osfmk', tree / '.cache/xnu-work/libkern']
     sources = [
         (gen_aks, []),
         (gen_aes, ['-DNATIVE_AES_DARWIN26=1']),
@@ -348,6 +348,7 @@ extern "C" IOService *native_aes_allocate(void) { return OSTypeAlloc(NativeAES);
         (device / 'package/Tb710fuIris/Tb710fuIrisClock.cpp', []),
         (device / 'package/Tb710fuIris/Tb710fuIrisHfi.cpp', []),
         (device / 'package/Tb710fuIris/Tb710fuIrisSmmu.cpp', []),
+        (device / 'package/Tb710fuWatchdog/Tb710fuWatchdog.cpp', []),
         (device / 'package/Macos27Services.cpp', []),
     ]
     objects = []

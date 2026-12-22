@@ -40,6 +40,8 @@
 extern "C" int armcpu_sleep_register(const struct armcpu_sleep_board *);
 extern "C" volatile struct armcpu_sleep_stats armcpu_sleep_stats;
 extern "C" unsigned int tb710fu_wake_ready;
+extern "C" void tb710fu_watchdog_standby_prepare(void) __attribute__((weak_import));
+extern "C" void tb710fu_watchdog_standby_restore(void) __attribute__((weak_import));
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -2045,6 +2047,9 @@ uint32_t gStandbyCoverOpenCnt;
 
 void prepareStandby()
 {
+    if (tb710fu_watchdog_standby_prepare) {
+        tb710fu_watchdog_standby_prepare();
+    }
     gWakeFilter = {};
     __atomic_store_n(&gWakeByPower, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&gWakeByCover, 0u, __ATOMIC_RELEASE);
@@ -2075,6 +2080,9 @@ int checkStandbyPower(uint32_t intid)
 
 void restoreStandby()
 {
+    if (tb710fu_watchdog_standby_restore) {
+        tb710fu_watchdog_standby_restore();
+    }
     // Consumed by the normal poller before it can submit another HID report.
     __atomic_store_n(&gKeyResume, 1u, __ATOMIC_RELEASE);
 }

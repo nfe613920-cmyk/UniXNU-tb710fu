@@ -46,6 +46,8 @@ extern "C" int tb710fu_cdc_owns_display(void) __attribute__((weak_import));
 extern "C" int tb710fu_input_start(void) __attribute__((weak_import));
 extern "C" void tb710fu_a750_prepare_firmware(void) __attribute__((weak_import));
 extern "C" void tb710fu_a750_start(void) __attribute__((weak_import));
+extern "C" void tb710fu_watchdog_start(void) __attribute__((weak_import));
+extern "C" void tb710fu_watchdog_shutdown(void) __attribute__((weak_import));
 extern "C" volatile uint32_t native_aes_kat_status;
 extern "C" volatile uint32_t native_aes_registered;
 extern "C" volatile uint32_t native_aes_interface_status;
@@ -215,6 +217,9 @@ int boardHaltRestart(unsigned int type)
         return -1;
     }
 
+    if (tb710fu_watchdog_shutdown) {
+        tb710fu_watchdog_shutdown();
+    }
     const bool shuttingDown = type == kPEHaltCPU;
     printf("TB710FU Platform: PSCI %s\n", shuttingDown ? "SYSTEM_OFF" : "SYSTEM_RESET");
     register uint64_t x0 __asm__("x0") = shuttingDown ? 0x84000008u : 0x84000009u;
@@ -377,6 +382,10 @@ extern "C" void native_tb710fu_services_start(void)
 
     if (tb710fu_input_start) {
         tb710fu_input_start();
+    }
+
+    if (tb710fu_watchdog_start) {
+        tb710fu_watchdog_start();
     }
 
     /* Extract and SHA-256 verify local A750 firmware from the NGPUADD2 RAM
