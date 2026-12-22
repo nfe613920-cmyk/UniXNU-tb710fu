@@ -1,0 +1,24 @@
+Seed cryptexd's state directory on Data before the read-only Preboot bind.
+26C5035r accepts EEXIST from mkdirat and opens the directory by name.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -9309,6 +9309,17 @@ native_owner_macos_cryptex_view(proc_t p, user_addr_t scratch)
+ 		error = native_gpu_addon_parents(p, scratch, points[i]);
+ 	}
+ 	if (!error) {
++		static const char state[] = "/private/var/ngpu/preboot/com.apple.security.cryptexd";
++		struct mkdir_args request = {.path = scratch + 0xc00, .mode = 0705};
++		int32_t result = 0;
++		int state_error = copyout(state, request.path, sizeof(state));
++		if (!state_error) {
++			state_error = mkdir(p, &request, &result);
++		}
++		if (state_error && state_error != EEXIST) {
++			printf("owner Data: cryptexd state mkdir failed: %d\n", state_error);
++		}
++
+ 		native_cryptex_os_stage = 1;
+ 		error = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/preboot", "/System/Volumes/Preboot", MNT_UNION);
+ 	}
