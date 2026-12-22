@@ -1,0 +1,33 @@
+Preserve mkdirat EEXIST on read-only bindfs for existing entries.
+
+diff --git a/bsd/miscfs/bindfs/bind_vnops.c b/bsd/miscfs/bindfs/bind_vnops.c
+--- a/bsd/miscfs/bindfs/bind_vnops.c
++++ b/bsd/miscfs/bindfs/bind_vnops.c
+@@ -203,6 +203,9 @@
+ 
+ 	mp = vnode_mount(dvp);
+-	/* rename and delete are not allowed. this is a read only file system */
+-	if (cnp->cn_nameiop == DELETE || cnp->cn_nameiop == RENAME || cnp->cn_nameiop == CREATE) {
++	/* mkdir1at returns EEXIST for an existing vnode. Never pass CREATE to the lower mount. */
++	bool mkdir_lookup = cnp->cn_nameiop == CREATE && cnp->cn_ndp != NULL &&
++	    cnp->cn_ndp->ni_op == OP_MKDIR;
++	if (cnp->cn_nameiop == DELETE || cnp->cn_nameiop == RENAME ||
++	    (cnp->cn_nameiop == CREATE && !mkdir_lookup)) {
+ 		return EROFS;
+ 	}
+@@ -241,5 +244,14 @@
+ 	}
+ 
+-	error = VNOP_LOOKUP(ldvp, &lvp, cnp, ap->a_context);
++	if (mkdir_lookup) {
++		struct componentname lookup = *cnp;
++		lookup.cn_nameiop = LOOKUP;
++		error = VNOP_LOOKUP(ldvp, &lvp, &lookup, ap->a_context);
++		if (error == ENOENT || error == EJUSTRETURN) {
++			error = EROFS;
++		}
++	} else {
++		error = VNOP_LOOKUP(ldvp, &lvp, cnp, ap->a_context);
++	}
+ 
+ 	vnode_put(ldvp);

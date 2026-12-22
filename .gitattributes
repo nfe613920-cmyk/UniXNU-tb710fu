@@ -31,3 +31,4 @@ patches/xnu/core/0057-macos-dev-overhead.patch whitespace=-blank-at-eol,-space-b
 patches/native-metal/0029-iosurface-empty-geom-recovery.patch whitespace=-blank-at-eol
 patches/native-metal/lapis-*.patch whitespace=-blank-at-eol
 patches/xnu/core/0058-lapis-cryptexd-state.patch whitespace=-blank-at-eol,-space-before-tab
+patches/xnu/core/0059-lapis-bindfs-mkdir.patch whitespace=-blank-at-eol,-space-before-tab

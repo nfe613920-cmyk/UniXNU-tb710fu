@@ -30,3 +30,4 @@
 0056-locationd-state.patch
 0057-macos-dev-overhead.patch
 0058-lapis-cryptexd-state.patch
+0059-lapis-bindfs-mkdir.patch
