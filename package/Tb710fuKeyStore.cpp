@@ -1748,6 +1748,22 @@ bool refKeyBagKey(uint32_t uid, uint32_t keyClass, uint8_t *key)
     return uid ? userClassKey(uid, keyClass, key) : deviceKey(key);
 }
 
+// Record each refusal category once per boot. Never log request bytes or caller identifiers.
+enum class Refusal : unsigned { Bag, KeyType, Operation, Argument };
+
+IOReturn refKeyRefused(Refusal reason, IOReturn status)
+{
+    static unsigned reported;
+    const unsigned bit = 1u << static_cast<unsigned>(reason);
+    if (!(__atomic_fetch_or(&reported, bit, __ATOMIC_RELAXED) & bit)) {
+        const char *message = reason == Refusal::Bag ? "unavailable bag" :
+                              reason == Refusal::KeyType ? "non-symmetric key creation" :
+                              reason == Refusal::Argument ? "invalid request" : "unsupported operation or blob";
+        IOLog("AppleKeyStore: selector 43 refused: %s\n", message);
+    }
+    return status;
+}
+
 IOReturn refKeyCall(IOExternalMethodArguments *args, uint32_t uid)
 {
     FvDerBuf request;
@@ -1766,6 +1782,18 @@ IOReturn refKeyCall(IOExternalMethodArguments *args, uint32_t uid)
     rk::DerBuf out{bytes, capacity};
     rc = static_cast<IOReturn>(rk::handleRefKeyMethod(ops, static_cast<int32_t>(args->scalarInput[0]),
                                                      request.data, request.len, out));
+    if (rc == kIOReturnUnsupported) {
+        const rk::DerView req{request.data, request.len};
+        rk::DerView encoded, op;
+        int64_t type = 0;
+        const bool create = rk::dictFind(req, "o", encoded) && rk::readExactTlv(encoded, rk::kTagUtf8, op) &&
+            (rk::strEq(op, "oc") || rk::strEq(op, "ocwe") || rk::strEq(op, "ocww"));
+        const bool asymmetric = create && rk::dictFind(req, "kt", encoded) && rk::readInt(encoded, type) &&
+            type != rk::kKeyTypeSym;
+        refKeyRefused(asymmetric ? Refusal::KeyType : Refusal::Operation, rc);
+    } else if (rc == kIOReturnBadArgument) {
+        refKeyRefused(Refusal::Argument, rc);
+    }
     if (rc == kIOReturnSuccess) {
         if (out.len)
             rc = writeOutput(args, out.data, out.len);
@@ -2455,7 +2483,7 @@ public:
             int32_t canon = 0;
             bool unlocked = false;
             if (resolveUser(bag, true, uid, canon, unlocked) != kIOReturnSuccess)
-                return kIOReturnUnsupported;
+                return refKeyRefused(Refusal::Bag, kIOReturnUnsupported);
             if (!unlocked)
                 return kAksError;
             return refKeyCall(args, uid);

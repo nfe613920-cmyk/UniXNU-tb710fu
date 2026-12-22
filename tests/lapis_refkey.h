@@ -101,8 +101,15 @@ static void testTokenClient(IOUserClient *token, IOUserClient *stateOnly) {
     assert(output.prepared == 1 && output.completed == 1);
     output.length = 1;
     assert(token->externalMethod(43, &args) == kIOReturnNoSpace);
+    gLog.clear();
     auto asymmetric = derDict({{"o", derUtf8("oc")}, {"bc", derInt(10)}, {"kt", derInt(1)}});
-    assert(callRefKey(token, asymmetric, blob) == kIOReturnUnsupported);
+    for (unsigned i = 0; i < 2; ++i)
+        assert(callRefKey(token, asymmetric, blob) == kIOReturnUnsupported);
+    assert(gLog.size() == 1 && gLog[0] == "AppleKeyStore: selector 43 refused: non-symmetric key creation\n");
+    assert(callRefKey(token, derDict({{"o", derUtf8("osign")}}), blob) == kIOReturnUnsupported);
+    assert(callRefKey(token, {0x31, 0x01}, blob) == kIOReturnBadArgument);
+    assert(gLog.size() == 3 && gLog[1].find("unsupported operation") != std::string::npos);
+    assert(gLog[2].find("invalid request") != std::string::npos);
 }
 
 static void testSelector43(IOUserClient *client) {
