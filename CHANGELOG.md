@@ -2,6 +2,8 @@
 
 ## RELEASE04 之后 · 账户服务与启动时间
 
+- 在只读挂载 Preboot 前为 cryptexd 预建状态目录。bindfs 对 mkdir 查询已有目标，缺失时仍拒绝创建。
+
 - selector 43 复用 [OnePlus 用户钥匙包](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/111362e0bb7c404b2d177937cc21308628916277) 的权限和锁定检查，支持会话及本人钥匙包的对称引用密钥，保留设备钥匙包格式。
 - 区分引用密钥拒绝原因。新增账户服务日志过滤器及脱敏回归测试。
 - 参考 [AppleKeyStoreState 5b99277](https://github.com/UniXNU/AppleKeyStoreState/commit/5b99277a106ebd9b6fbf2af4009fdd4bbcab8fb3) 支持 selector 31 的系统钥匙串和无参数配置查询，保留现有锁屏宽限期与写入权限。

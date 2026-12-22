@@ -295,6 +295,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -u "$pair/pack-release.py" >"$diag/paired.log"
 - LZMA 解压回读、80 MiB FAT 的六项文件内容、`data-persist=2`、无 `data-reset`、CRC32 `0x7b2560cb` 和 `fsck.fat -n`。
 - 两张分离镜像的 AVB footer，以及临时启动 7 组、持久化启动 3 组 Unicorn BootShim 模拟。
 
+### cryptexd 状态目录
+
+0058 在创建 OS Cryptex 父目录后、挂载 Preboot 前，以启动进程身份在 Data 的 `/private/var/ngpu/preboot` 下创建 `com.apple.security.cryptexd`，请求模式与 26C5035r 一致（0705）。已有目录保留原属性。创建失败单独报告，OS 与 App Cryptex 挂载继续执行。
+
+0059 对 bindfs 的 mkdir 请求只向下传递 LOOKUP。已有条目由 XNU 返回 EEXIST，cryptexd 随后执行 openat 和 realpath。主机检查 `tools/check_lapis_boot_services.py` 从构建树提取查询分支，验证已有和缺失目标、权限错误以及普通创建、删除和重命名限制，并核对打包内核中的状态路径。
+
 ## 复现范围
 
 内核包含编译时间、构建路径和链接 UUID，FAT 目录项和 AVB footer 也包含每次打包生成的元数据。主机校验覆盖编译与打包。设备启动和外设验收独立进行。

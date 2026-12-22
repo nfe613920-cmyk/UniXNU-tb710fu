@@ -22,7 +22,13 @@
 
 [UniXNU AppleKeyStoreState](https://github.com/UniXNU/AppleKeyStoreState/tree/f08daaacce161c5eb462c5fc29fc3aded248e1a9) 的对称引用密钥现可使用设备钥匙包 0、-3，以及已解锁的会话 -2 和本人 -UID。软件密钥不具备硬件隔离。非对称引用密钥、硬件证明及需要生物识别的 ACL 不受支持。尚无实机证据表明用户钥匙包支持能消除 SEP 生成错误或查询参数错误。
 
+`58914fc` 首次记录 selector 43 拒绝非对称密钥创建。ctkd 为 akd 生成密钥失败 29 次，akd 返回 `-26275` 29 次，每秒计数相同。未见用户钥匙包拒绝。[AppleKeyStoreState f08daaa](https://github.com/UniXNU/AppleKeyStoreState/blob/f08daaacce161c5eb462c5fc29fc3aded248e1a9/NativeKeyStoreRefKey.h#L501) 仍对非对称类型返回 `0xe00002c7`。这些记录无法判定服务端 `-20970` 的原因。
+
 ### 认证服务与 Cryptex
+
+`58914fc` 的 PasswordBreachAgent 在 08:22:11.186 报告 SecItemCopyMatching `-50`，.229 未能创建 password bag，.231 查找 AutomaticSecurityUpgrade 被 Sandbox 拒绝（159），.232 报告连接错误 4099。查询字典缺失，无法确认是否使用 System Keychain Always。selector 31 的 -6 配置读取只覆盖配置接口。
+
+26C5035r 的 `/System/Library/xpc/launchd.plist` 将 `com.apple.AuthenticationServices.AuthenticationServicesAgent.AutomaticSecurityUpgrade` 注册在 App Cryptex 的 `com.apple.AuthenticationServicesCore.AuthenticationServicesAgent` 下。查询 `com.apple.AuthenticationServicesAgent` 无法判断该任务的运行状态。PasswordBreachAgent 签名包含 AutomaticSecurityUpgrade 权限及该 Mach 名称的临时例外，内嵌 Sandbox 配置的显式 mach-lookup 列表未列出该名称。实际拒绝发生在查询失败之后。
 
 本机与 [UniXNU 26C5035r](https://github.com/UniXNU/UniXNU/blob/62815157e9bd44a910fa8c727ad0f631d834796f/profiles/os/macos-27.3-26C5035r/profile.toml) 均使用 AppleCredentialManager 软件模式。App Cryptex 通过经过验证的独立只读 APFS 卷挂载。[OnePlus 的 Preboot 方案](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/cf3b9c2f2faad4447b2fdb3a8cf56ef5333829c9) 依赖同一系统盘里的 Preboot 卷。[启动约束接口](https://github.com/yzddmr6/onepluspad-2pro-macos/commit/1fc9d07aac36b02e5de04624e9c4199b12de6b16) 针对 26C62 的 AMFI 导入。上轮 AuthenticationServicesAgent 与 PasswordBreachAgent 均出现约束不匹配记录，随后均观察到运行中的进程。
 
@@ -38,7 +44,11 @@
 | watchdogd | 4 → 16 | 异常退出后 KeepAlive 重启，另有 IOWatchdog 匹配和 Mach 服务 | SIGTRAP |
 | security.cryptexd | 6 → 16 | `/private/var/run/com.apple.security.cryptexd/init` 缺失时保活，另有 Mach 服务 | OS_REASON_LIBSYSTEM |
 
-本机内核已集成 Hardware 卷 firmlink。上游记录的 OIC 校验失败、看门狗后端缺失和 Cryptex graft 不匹配是待核实的原因。现有退出记录没有断言位置、调用栈或 libsystem 子码。上游 watchdogd 模拟器限定的二进制与本版不同。保留 SIP 和启动约束，XNU 补丁 0015 仅防止 watchdogd 退出引发 panic。
+26C5035r 同 UUID 二进制与 `58914fc` 的退出报告已定位三处故障。
+
+- cryptexd 的 `_daemon_init_state_directory` 在 Preboot 调用 mkdirat 时收到 EROFS（LIBSYSTEM 2）。0058 在 Data 预建目录，0059 让只读 bindfs 查询 mkdir 目标，已有 vnode 由 mkdir1at 返回 EEXIST。服务能否完成后续初始化、生成运行时 init 标记及是否需要额外写入，待实机验证。
+- watchdogd 在偏移 `0xc948` 因找不到 IOWatchdog 触发 SIGTRAP。[TB710FU 58abced](https://github.com/limingerf/UniXNU-tb710fu/blob/58abced63c1b03c2fe5bbbafe2eabfa22ed2621d/package/Tb710fuWatchdog.cpp) 依赖固定内核地址，未启用 SM8650 硬件看门狗。UEFI WatchdogTimerDxe 只覆盖固件阶段。补丁 0015 保留关键进程退出保护，后端仍缺失。
+- mobileactivationd 的 `valid_oic_and_oik` 在偏移 `0x3abec` 调用 `bootpolicy_get_oic`，返回 2 时映射到 -9，尚未进入证书内容验证。Hardware 卷 firmlink 和 MobileActivation 目录均已存在，BootPolicy 未能取得 OIC 的原因仍待确认。
 
 ## NVRAM 持久化范围
 
