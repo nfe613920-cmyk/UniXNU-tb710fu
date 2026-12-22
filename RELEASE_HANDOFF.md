@@ -1,5 +1,14 @@
 # TB520FU UniXNU 发布交接
 
+## RELEASE04 之后 · Preboot 状态目录候选
+
+`fix/apple-account-device-identity` 的内核源码为 `eca093a3125fb6ba77e4dadd146dea59a88ac762`，包含 0058、0059。构建目录为 `out/release01-HzGayC5V/`，镜像位于 `images/`。实机基线仍为 `58914fc`。
+
+- 内核 UUID 为 `4E5C67B1-C9C1-3515-817A-B37CAD5BCC09`。
+- GPU 插件 CDHash 为 `f0eb07e4fa7daa4f51b5209a1deced1f3423ee86`，与实机基线不同。HAL CDHash 为 `4b2f4325b1f9ebe00f98df0c7bf14d7a2a5670c5`。
+- 主机通过 AppleKeyStore、ASan、UBSan、账户日志、身份与 ADT、启动策略、时钟、bindfs 查询、Block ABI、FAT、临时镜像、持久化镜像与 AVB 校验。BootShim 模拟通过 10/10。打包内核包含状态目录路径和 bind_lookup 的 OP_MKDIR 分支。
+- 待实机确认 cryptexd 初始化、状态目录属主与权限、Preboot 只读状态、App Cryptex 和 Safari。服务退出原因见[已知问题](KNOWN_ISSUES.md#launchd-服务重启)。
+
 ## RELEASE02（v0.2-release02）
 
 本地构建与实机结果见 [BUILD.md](BUILD.md) 和 [CHANGELOG.md](CHANGELOG.md)。本次临时启动镜像来自 `078f420`，文件名沿用 `tb520fu-xnu-release01.img`，大小 66,527,232 字节。原始 RELEASE01 的同名文件为 66,535,424 字节。两版镜像分别保存在独立构建目录，运行版本以 `sysctl kern.uuid` 为准。
